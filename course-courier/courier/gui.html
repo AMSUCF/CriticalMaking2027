@@ -55,7 +55,7 @@ code { font-family: var(--mono); font-size: .92em; }
 /* ---------- the things that move (all of them stop in calm mode) ---------- */
 @keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @keyframes slow-blink { 0%, 55% { opacity: 1; } 70%, 100% { opacity: .25; } }
-@keyframes rainbow-cycle { to { filter: hue-rotate(360deg); } }
+@keyframes rainbow-slide { to { background-position: -100% 0; } }
 @keyframes sparkle-twinkle { 0%, 100% { opacity: .15; transform: scale(.6); } 50% { opacity: 1; transform: scale(1); } }
 @keyframes gif-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes barber { to { background-position: 36px 0; } }
@@ -79,7 +79,7 @@ code { font-family: var(--mono); font-size: .92em; }
 
 .navbar { max-width: 1180px; margin: 6px auto 0; padding: 0 12px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .rule { height: 8px; max-width: 1180px; margin: 16px auto; border: 0;
-  background: linear-gradient(90deg, #f00, #ff7f00, #ff0, #0f0, #0ff, #00f, #8b00ff, #f0f, #f00); animation: rainbow-cycle 12s linear infinite; }
+  background: linear-gradient(90deg, #f00, #ff7f00, #ff0, #0f0, #0ff, #00f, #8b00ff, #f0f, #f00) 0 0 / 50% 100% repeat-x; animation: rainbow-slide 8s linear infinite; }
 
 /* ---------- grey windows and their furniture ---------- */
 .win { background: var(--chrome); color: #000; border: 2px solid; border-color: #fff #000 #000 #fff;
@@ -638,7 +638,7 @@ async function switchCourse(path) {
 function connectForm(onDone) {
   /* The one box to fill in: the address of the Canvas course. */
   const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
-  const input = h('input', { type: 'url', id: 'canvas-link', placeholder: 'https://yourschool.instructure.com/courses/12345', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'url', class: 'canvas-link', placeholder: 'https://yourschool.instructure.com/courses/12345', autocomplete: 'off', spellcheck: 'false' });
   const go = h('button', { class: 'btn primary', type: 'submit' }, 'Connect');
   const form = h('form', { class: 'inline-form', onsubmit: async (e) => {
     e.preventDefault();
@@ -648,15 +648,26 @@ function connectForm(onDone) {
   } },
   h('label', { class: 'field' }, h('span', null, 'The address of your course in Canvas'), input,
     h('small', null, 'Open the course in Canvas and copy what is in the address bar.')), go);
-  return h('div', null, form, error);
+  const node = h('div', null, form, error);
+  node.input = input;
+  return node;
 }
+/* The form in the sorting office is kept from one re-draw to the next, so a
+   look at the files while you are pasting into it does not wipe the box. */
+let linkForm = null, linkFor = null;
 
 function renderVerdict() {
   const box = $('verdict');
   const busy = running();
   const kids = [];
   const sign = (cls, text) => h('p', { class: `sign ${cls}` }, text);
-  const paint = (cls) => { box.className = `win ${cls}`; box.replaceChildren(...win(h('h2', { id: 'verdict-h' }, 'The sorting office'), '', kids)); };
+  const paint = (cls) => {
+    const typing = linkForm && document.activeElement === linkForm.input;
+    box.className = `win ${cls}`;
+    box.replaceChildren(...win(h('h2', { id: 'verdict-h' }, 'The sorting office'), '', kids));
+    if (typing && box.contains(linkForm.input)) linkForm.input.focus();
+  };
+  if (S.stage !== 'not-connected' || linkFor !== S.current) linkForm = null;
   kids.push(h('div', { class: 'eyebrow' },
     h('span', null, `Looked at your files ${sentWhen(new Date(lastScan).toISOString())}`),
     h('button', { class: 'btn small', type: 'button', onclick: () => refresh() }, 'Look again')));
@@ -691,7 +702,8 @@ function renderVerdict() {
     lede = S.course.sample
       ? 'This is the sample course. To watch it fly, connect it to an empty practice course in Canvas (a “sandbox”). Never point the sample at a course with students in it.'
       : 'This folder is not connected to a Canvas course yet. Paste the course’s address and you are ready to send.';
-    kids.push(sign(cls, title), h('p', { class: 'lede' }, lede), connectForm());
+    if (!linkForm) { linkForm = connectForm(); linkFor = S.current; }
+    kids.push(sign(cls, title), h('p', { class: 'lede' }, lede), linkForm);
     if (S.course.sample) {
       kids.push(h('div', { class: 'note cool' }, h('b', null, 'Here for your own course? '),
         'You do not need Canvas to look around: every part below can be opened. When you are ready:',
@@ -965,7 +977,8 @@ function askConnect() {
   } else {
     body.append(h('p', null, 'Tell the pigeon where to fly. The first time, use an empty course or a sandbox, so you can see what arrives before any student does.'));
   }
-  body.append(connectForm(() => $('confirm').close()));
+  const form = connectForm(() => $('confirm').close());
+  body.append(form);
   const foot = [cancelBtn('confirm')];
   if (c.canvas) {
     foot.unshift(h('button', { class: 'btn danger', type: 'button', onclick: async () => {
@@ -973,7 +986,7 @@ function askConnect() {
     } }, 'Disconnect'));
   }
   dialog('confirm', c.canvas ? 'Send this folder somewhere else?' : 'Connect to a Canvas course', body, foot);
-  setTimeout(() => $('canvas-link')?.focus(), 50);
+  setTimeout(() => form.input.focus(), 50);
 }
 
 function askText(title, intro, label, hint, button, send) {

@@ -553,3 +553,18 @@ def test_changing_your_mind_clears_the_copy(page, home, export):
     assert page.call("/api/import/cancel", {"token": found["token"]})[1] == {"gone": True}
     assert list((home / ".uploads").iterdir()) == []
     assert page.call("/api/import/cancel", {"token": found["token"]})[1] == {"gone": False}
+
+
+# --- nothing stubbed ---------------------------------------------------------------------------------
+
+@pytest.mark.real_browser
+def test_a_send_from_the_page_through_a_real_sign_in_window(page, home, mock_canvas, browser):
+    store.connect(home / "sample-course", f"{mock_canvas.canvas_base}/courses/42")
+    code, data = page.call("/api/run", {"units": [WEEK1], "publish": False})
+    assert code == 200, data
+    job = page.wait(timeout=90)
+    assert job["state"] == "done", page.said(job)
+    assert mock_canvas.logins == 1 and len(browser) == 1
+    assert any(line["kind"] == "signin" for line in job["lines"])
+    assert page.status()["session"] == "Test Professor"
+    assert mock_canvas.assignment_named("First Weave")["points_possible"] == 20

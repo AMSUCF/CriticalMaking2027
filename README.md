@@ -17,6 +17,7 @@ Course site for ENG 6819 at UCF, taught by Dr. Anastasia Salter. The same Markdo
 | `exercises/materials/` | Demo files linked from the exercises (Twine, Tracery, RiTa, remixes). |
 | `img/` | Images used by the exercise pages. |
 | `canvas/` | The deployer, its browser sign-in, the Update Canvas page (`gui.py`, `update-canvas.bat`), `course.yml`, tests and the deployer README (`canvas/README.md`). |
+| `course-courier/` | **A separate tool, kept here until it moves to its own repository.** The same idea as `canvas/`, made general: any Canvas course as a folder of Markdown files, with a page that sends what changed and imports a Canvas export. It uses nothing outside its own folder, and this course does not use it. Start with `course-courier/README.md`. |
 | `canvas/tools/` | One-off media tools: IMSCC extraction, transcription, OCR redaction, cutting, caption building. |
 | `canvas/media/` | **Gitignored.** Interview originals, edited videos and captions, reading PDFs, cut lists. This folder is the only copy of the media. Back it up, and never commit it. |
 

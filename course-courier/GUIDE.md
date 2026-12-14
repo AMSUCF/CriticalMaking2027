@@ -213,21 +213,31 @@ page, with a list of anything worth a second look.
 
 ### What comes across
 
-- Modules, in order, with their names, opening dates, and whether they
+- **Modules**, in order, with their names, opening dates, and whether they
   were published.
-- Pages, assignments and discussions, as Markdown, with their points, due
-  dates, availability dates, assignment groups and submission types.
-- Text headers, links to other sites, and files listed in modules.
-- Files the course uses (pictures, PDFs), if you leave *Bring the files
-  too* ticked.
-- Links between pages of the course, rewritten as links between the files.
+- **Pages, assignments and discussions**, as Markdown, with their points,
+  due and availability dates, assignment groups and how work is handed in.
+  The course's front page is marked `front_page: true`.
+- **Text headers, links to other sites and files** listed in modules.
+- **The syllabus**, the **assignment groups** and their weights, **rubrics**
+  (and which assignments use them) and the **picture on the course card**.
+- **Files** the course uses (pictures, PDFs, videos with their captions),
+  in the folders they had in Canvas, if you leave *Bring the files too*
+  ticked.
+- **Links between parts of the course**, rewritten as links between the
+  files.
+
+Every imported `course.yml` and `module.yml` is written with notes in it,
+like the sample's, so you can find your way around.
 
 ### What stays behind
 
-Quizzes, announcements, external tools, groups and anything else this tool
-does not handle are not imported. They are still in Canvas, exactly where
-they were; where one sat in a module, the imported `module.yml` has a
-`#` note saying so.
+Quizzes, announcements, external tools, calendar events, groups and
+anything else this tool does not handle are not imported. They are still in
+Canvas, exactly where they were. Where one sat in a module, the imported
+`module.yml` has a `#` note saying what it was, and the page lists every
+one of them when the import finishes. A link in a page to something that
+stayed behind keeps pointing at it in Canvas.
 
 ### Then what?
 
