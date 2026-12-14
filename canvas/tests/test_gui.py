@@ -276,7 +276,14 @@ def test_publishing_through_the_page(page, live, signer):
     assert all(p["published"] for p in live.pages.values())
     s = page.status()                              # and Published is now the standing choice
     assert s["publish"] is True and s["advice"]["kind"] == "none"
-    assert page.status("?publish=0")["advice"]["kind"] == "all"
+    # Draft would hide it all: never put forward as something to send
+    assert page.status("?publish=0")["advice"]["kind"] == "none"
+    page.run(units=["exercises/two_comic"], publish=False)      # one week, as a draft
+    page.wait()
+    s = page.status()
+    assert s["publish"] is True and s["last_publish"] is True
+    assert s["advice"] == {"ids": ["exercises/two_comic"], "held": [], "errors": [],
+                           "kind": "one"}
 
 
 def test_weeks_open_to_students_are_only_sent_when_asked_outright(page, course, live, signer,
@@ -314,12 +321,39 @@ def test_weeks_open_to_students_are_only_sent_when_asked_outright(page, course, 
     assert page.status()["advice"] == {"ids": [], "held": [], "errors": [], "kind": "none"}
 
 
-def test_a_week_that_cannot_be_read_is_not_sent(page, course, live):
+def test_a_week_that_cannot_be_read_is_not_sent(page, course, live, signer):
     _edit(course.parent / "exercises" / "two_comic.md", "  points: 7\n", "")
     s = page.status()
     assert s["advice"]["errors"] == ["exercises/two_comic"]
     code, data = page.run(units=["exercises/two_comic"], publish=False)
     assert code == 409 and "fix the file first" in data["error"]
+    # the entire course goes without it, as the page says it will
+    code, data = page.run(all=True, publish=False)
+    assert code == 200 and data["job"]["total"] == 5
+    job = page.wait()
+    assert job["state"] == "done" and job["done"] == 5
+    assert "--all" not in page.app.job.argv
+    assert live.module_named("Week Two: Selfie") and len(live.modules) == 4
+    by = {u["id"]: u["status"] for u in page.status()["units"]}
+    assert by["exercises/two_comic"] == "error" and by["exercises/one_selfie"] == "same"
+
+
+def test_a_slip_in_a_weeks_settings_is_shown_not_swallowed(page, course, live, signer):
+    page.run(all=True, publish=False)
+    page.wait()
+    _edit(course.parent / "exercises" / "two_comic.md", 'module: "Week Three: Comic"',
+          "module: Week Three: Comic")
+    s = page.status()                                   # answers; it used to be a 500
+    week = next(u for u in s["units"] if u["id"] == "exercises/two_comic")
+    assert week["status"] == "error" and "exercises/two_comic.md" in week["error"]
+    assert s["advice"]["errors"] == ["exercises/two_comic"]
+    assert page.call("/api/unit?id=exercises%2Ftwo_comic")[0] == 200
+
+
+def test_a_request_with_a_nonsense_length_is_refused_not_a_crash(page):
+    code, data = page.call("/api/run", {"all": True, "publish": False},
+                           headers={"Content-Length": "lots"})
+    assert code == 400
 
 
 # --- while a run is going -----------------------------------------------------------------------

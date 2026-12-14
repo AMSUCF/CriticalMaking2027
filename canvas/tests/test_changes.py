@@ -165,10 +165,8 @@ def test_publishing_is_a_change_of_its_own(course, live, signer):
     assert changes.advice(units)["kind"] == "all"
     assert deploy.main(["--all", "--publish"]) == 0
     assert _changed(_scan(course, live, publish=True)) == {}
-    # back to Draft would unpublish what students see; a module is never unpublished
-    back = _scan(course, live, publish=False)
-    assert "break:Week Ten: Spring Break" not in _changed(back)
-    assert _by_id(back)["syllabus"]["changed"][0]["label"].startswith("Published now")
+    # Draft would hide what students see: that is never put forward as a change
+    assert _changed(_scan(course, live, publish=False)) == {}
 
 
 def test_a_record_for_another_course_counts_for_nothing(course, live, signer, monkeypatch):
@@ -363,3 +361,209 @@ def test_when_reads_canvas_times_in_eastern():
     assert changes.when("2027-01-25T04:59:00Z") == "Sun Jan 24, 2027, 11:59 pm ET"
     assert changes.when("2027-03-15T04:00:00Z") == "Mon Mar 15, 2027, 12:00 am ET"   # after DST
     assert changes.when(None) == "(none)" and changes.when("soon") == "soon"
+
+
+# --- what a review of this turned up ---------------------------------------------------------
+
+def test_a_yaml_slip_is_that_weeks_error_and_names_the_file(course, live, signer):
+    deploy.main(["--all"])
+    _edit(course.parent / "exercises" / "two_comic.md", 'module: "Week Three: Comic"',
+          "module: Week Three: Comic")                       # the quotes are needed
+    units = _by_id(_scan(course, live))
+    error = units["exercises/two_comic"]["error"]
+    assert error.startswith("exercises/two_comic.md can't be planned") and "quotes" in error
+    assert "near line 4" in error and "\n" not in error
+    assert units["exercises/one_selfie"]["status"] == "same"
+    assert changes.advice(list(units.values()))["errors"] == ["exercises/two_comic"]
+    with pytest.raises(SystemExit) as stop:
+        deploy.main(["--week", "two_comic"])
+    assert "exercises/two_comic.md" in str(stop.value)
+
+
+def test_a_syllabus_that_cannot_be_read_holds_back_the_weeks_drawn_from_it(course, live):
+    index = course.parent / "index.md"
+    index.write_text("---\ntitle: Critical: Making\n---\n" + index.read_text(encoding="utf-8"),
+                     encoding="utf-8")
+    units = _by_id(_scan(course, live))
+    assert units["syllabus"]["error"].startswith("index.md could not be read")
+    assert units["exercises/one_selfie"]["error"] == units["syllabus"]["error"]
+    assert units["exercises/reflection"]["error"] is None       # it has no readings page
+    with pytest.raises(SystemExit) as stop:
+        deploy.main(["--all", "--dry-run"])
+    assert "index.md could not be read" in str(stop.value)
+
+
+def test_a_file_saved_during_the_sign_in_goes_out_and_on_record_alike(course, live,
+                                                                      monkeypatch):
+    import browser_login
+    index = course.parent / "index.md"
+
+    def sign_in(base, say=print, **kw):
+        # the window is open; meanwhile the syllabus is saved again
+        _edit(index, "- *Unflattening* - Second Half\n",
+              "- *Unflattening* - Second Half\n- Saved while signing in\n")
+        return live.browser_cookies(), {"id": 1, "name": "Test Professor"}
+
+    monkeypatch.setattr(browser_login, "sign_in", sign_in)
+    assert deploy.main(["--all"]) == 0
+    assert "Saved while signing in" in live.pages["syllabus"]["body"]
+    assert "Saved while signing in" in live.pages["week-three-readings-interview"]["body"]
+    assert _changed(_scan(course, live)) == {}
+
+
+def test_a_send_that_dies_part_way_is_not_taken_for_sent(course, live, signer, monkeypatch):
+    import requests
+    import canvas_client
+    deploy.main(["--all"])
+    comic = course.parent / "exercises" / "two_comic.md"
+    _edit(comic, "Make a comic.", "Make a long comic.")
+    real = canvas_client.CanvasClient.upsert_discussion
+
+    def dies(self, title, *a, **kw):
+        if "Comic" in title:
+            raise requests.ConnectionError("the network went away")
+        return real(self, title, *a, **kw)
+
+    monkeypatch.setattr(canvas_client.CanvasClient, "upsert_discussion", dies)
+    with pytest.raises(SystemExit):
+        deploy.main(["--week", "two_comic", "--publish"])
+    page = live.pages["overview-making-exercise-two-comic"]
+    assert "long comic" in page["body"] and page["published"]       # that much did go out
+    _edit(comic, "Make a long comic.", "Make a comic.")               # the edit is undone
+    unit = _by_id(_scan(course, live))["exercises/two_comic"]
+    assert unit["status"] == "changed" and unit["notes"][0] == changes.PARTIAL_NOTE
+    assert [c["label"] for c in unit["changed"]] == ["The last update did not finish"]
+    assert changes.advice(_scan(course, live))["ids"] == ["exercises/two_comic"]
+    monkeypatch.setattr(canvas_client.CanvasClient, "upsert_discussion", real)
+    assert deploy.main(["--week", "two_comic"]) == 0
+    assert _changed(_scan(course, live)) == {}
+    assert "long comic" not in live.pages["overview-making-exercise-two-comic"]["body"]
+
+
+def test_a_first_send_that_dies_cannot_be_waved_through_as_matching(course, live, signer,
+                                                                    monkeypatch):
+    import requests
+    import canvas_client
+
+    def dies(self, title, *a, **kw):
+        raise requests.ConnectionError("the network went away")
+
+    monkeypatch.setattr(canvas_client.CanvasClient, "upsert_discussion", dies)
+    with pytest.raises(SystemExit):
+        deploy.main(["--week", "one_selfie"])
+    unit = _by_id(_scan(course, live))["exercises/one_selfie"]
+    assert unit["status"] == "changed" and unit["notes"][0] == changes.PARTIAL_NOTE
+    key = changes.course_key(live.canvas_base, 42)
+    ledger = changes.load_ledger(key)
+    state = json.loads((course / ".state.json").read_text(encoding="utf-8"))
+    assert changes.assume_current(_cfg(course), course.parent, state, ledger, False) == []
+
+
+def test_a_part_taken_out_of_a_week_stays_in_canvas_and_the_page_says_so(course, live,
+                                                                         signer, capsys):
+    deploy.main(["--all"])
+    _edit(course.parent / "exercises" / "two_comic.md", "  discussion: true\n",
+          "  discussion: false\n")
+    unit = _by_id(_scan(course, live))["exercises/two_comic"]
+    assert {c["key"] for c in unit["changed"]} == {"prompt", "settings", "rubric"}
+    parts = {p["key"]: p["state"] for p in changes.details(unit, unit["record"])}
+    assert parts["prompt"] == "dropped"
+    capsys.readouterr()
+    deploy.main(["--week", "two_comic"])
+    assert "[left in Canvas]" in capsys.readouterr().out
+    unit = _by_id(_scan(course, live))["exercises/two_comic"]
+    assert unit["status"] == "same"
+    assert any("'Exercise Discussion: Week Three: Comic' is no longer in your files"
+               in n and "still in Canvas" in n for n in unit["notes"])
+    assert any(d["title"] == "Exercise Discussion: Week Three: Comic"
+               for d in live.discussions.values())
+
+
+def test_the_rubric_is_left_alone_while_an_open_week_is_graded_with_it(course, live, signer,
+                                                                       monkeypatch):
+    deploy.main(["--all", "--publish"])
+    monkeypatch.setattr(deploy, "now_et",
+                        lambda: deploy.datetime(2027, 1, 20, 12, 0, tzinfo=deploy.TZ))
+    _edit(course / "course.yml", "About five images.", "About six images.")
+    units = _by_id(_scan(course, live, publish=True))
+    assert units["exercises/one_selfie"]["live"] and not units["exercises/two_comic"]["live"]
+    assert deploy.main(["--week", "two_comic", "--publish"]) == 0
+    sent = json.dumps(list(live.rubrics.values()))
+    assert "About five images." in sent and "About six images." not in sent
+    comic = _by_id(_scan(course, live, publish=True))["exercises/two_comic"]
+    assert [c["key"] for c in comic["changed"]] == ["rubric"]        # still waiting
+    assert any("open to students is graded with it" in n for n in comic["notes"])
+    # asked for outright, it changes everywhere
+    assert deploy.main(["--week", "one_selfie", "--publish", "--force"]) == 0
+    assert "About six images." in json.dumps(list(live.rubrics.values()))
+    assert deploy.main(["--week", "two_comic", "--publish"]) == 0
+    assert _changed(_scan(course, live, publish=True)) == {}
+
+
+def test_one_week_sent_as_a_draft_does_not_make_the_course_a_draft(course, live, signer):
+    deploy.main(["--all", "--publish"])
+    deploy.main(["--week", "two_comic"])                  # --publish forgotten
+    ledger = changes.load_ledger(changes.course_key(live.canvas_base, 42))
+    assert ledger["publish"] is False and changes.standing_publish(ledger) is True
+    assert _changed(_scan(course, live, publish=True)) == {
+        "exercises/two_comic": ["published"]}
+    # and Draft never offers to hide the rest
+    assert _changed(_scan(course, live, publish=False)) == {}
+    assert changes.standing_publish({"units": {}}) is None
+    assert changes.standing_publish({"units": {}, "publish": False}) is False
+
+
+def test_media_that_is_in_canvas_but_not_on_this_computer_is_kept(course, live, signer, capsys):
+    deploy.main(["--all"])
+    readings = live.pages["week-two-readings-interview"]["body"]
+    assert "01_Selfie" in readings and "media_attachments_iframe" in readings
+    for rel in ("media/pdfs/01_Selfie.pdf", "media/interviews/edited/sullivan.mp4",
+                "media/interviews/captions/sullivan.vtt", "course_image.png"):
+        if (course / rel).exists():
+            (course / rel).unlink()                        # as on a laptop without the media
+    units = _by_id(_scan(course, live))
+    assert _changed(list(units.values())) == {}
+    assert any("copy already in Canvas is kept" in w
+               for w in units["exercises/one_selfie"]["warnings"])
+    _edit(course.parent / "exercises" / "one_selfie.md", "- A [local anchor]",
+          "- One more [local anchor]")
+    capsys.readouterr()
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert "[kept] media/pdfs/01_Selfie.pdf is not on this computer" in capsys.readouterr().out
+    assert live.pages["week-two-readings-interview"]["body"] == readings
+    assert _changed(_scan(course, live)) == {}
+    assert len(live.files) == len({f["id"] for f in live.files.values()})   # nothing re-sent
+
+
+def test_a_course_image_that_is_not_there_is_not_reported_as_sent(course, live, signer):
+    (course / "course.yml").write_text(
+        (course / "course.yml").read_text(encoding="utf-8") + "course_image: nowhere.png\n",
+        encoding="utf-8")
+    with pytest.raises(SystemExit) as stop:
+        deploy.main(["--course-image"])
+    assert "nowhere.png is not on this computer" in str(stop.value)
+    assert deploy.main(["--all"]) == 0                     # the rest of the course still goes
+    assert _by_id(_scan(course, live))["course_image"]["status"] == "new"
+
+
+def test_a_save_waits_out_a_reader_that_has_the_file_open(tmp_path, monkeypatch):
+    import fileio
+    target = tmp_path / "x.json"
+    target.write_text("old", encoding="utf-8")
+    real, refusals = fileio.os.replace, []
+
+    def replace(src, dst):
+        if len(refusals) < 3:                              # as Windows does, mid-read
+            refusals.append(1)
+            raise PermissionError(13, "Access is denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(fileio.os, "replace", replace)
+    monkeypatch.setattr(fileio, "PAUSE", 0)
+    fileio.write_text(target, "new")
+    assert target.read_text(encoding="utf-8") == "new" and len(refusals) == 3
+    monkeypatch.setattr(fileio.os, "replace", lambda s, d: (_ for _ in ()).throw(
+        PermissionError(13, "Access is denied")))
+    with pytest.raises(PermissionError):
+        fileio.write_text(target, "never")
+    assert target.read_text(encoding="utf-8") == "new"

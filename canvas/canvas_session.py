@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import requests
 
 import browser_login
+import fileio
 from browser_login import SignInError  # noqa: F401  (callers catch it from here)
 from canvas_client import (USER_AGENT, TIMEOUT, csrf_token, is_canvas_cookie,
                            set_cookies, whoami)
@@ -39,7 +40,7 @@ def _canvas_only(cookies, base_url: str) -> list[dict]:
 def load(base_url: str, path: Path | None = None) -> list[dict] | None:
     """The saved cookies for this Canvas site, or None."""
     try:
-        data = json.loads(Path(path or SESSION_FILE).read_text(encoding="utf-8"))
+        data = json.loads(fileio.read_text(path or SESSION_FILE))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("canvas") != base_url.rstrip("/"):
@@ -56,11 +57,7 @@ def save(base_url: str, cookies, user: dict | None = None,
     data = {"canvas": base_url.rstrip("/"),
             "user": {k: (user or {}).get(k) for k in ("id", "name")},
             "cookies": list(cookies)}
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-    os.replace(tmp, path)
+    fileio.write_text(path, json.dumps(data, indent=2), mode=0o600)
 
 
 def saved_user(base_url: str, path: Path | None = None) -> str | None:
@@ -69,7 +66,7 @@ def saved_user(base_url: str, path: Path | None = None) -> str | None:
     if not load(base_url, path):
         return None
     try:
-        user = json.loads(Path(path or SESSION_FILE).read_text(encoding="utf-8")).get("user")
+        user = json.loads(fileio.read_text(path or SESSION_FILE)).get("user")
     except (OSError, ValueError):
         return None
     name = (user or {}).get("name") if isinstance(user, dict) else None

@@ -24,15 +24,19 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import frontmatter
+import yaml
 
 import assets
 import deploy
+import fileio
 from converter import (TZ, apply_canvas_style, due_at_utc, load_week, lock_at_utc,
                        render_html, unlock_at_utc)
 
 LEDGER_FILE = Path(".deployed.json")
 SYLLABUS, IMAGE = "syllabus", "course_image"
 PENDING = "pending"         # captions Canvas wasn't ready to take
+PARTIAL_NOTE = ("The last update of this did not finish, so Canvas may hold only part of "
+                "it. Update it again.")
 
 # the parts of a unit, in the order the page lists them
 PARTS = ("module", "break", "welcome", "readings", "overview", "prompt", "settings",
@@ -61,7 +65,7 @@ def load_ledger(key: str | None = None, path: Path | None = None) -> dict:
     course (or an unreadable one) counts for nothing."""
     empty = {"course": key, "units": {}}
     try:
-        data = json.loads(Path(path or LEDGER_FILE).read_text(encoding="utf-8"))
+        data = json.loads(fileio.read_text(path or LEDGER_FILE))
     except (OSError, ValueError):
         return empty
     if not isinstance(data, dict) or not isinstance(data.get("units"), dict):
@@ -72,10 +76,19 @@ def load_ledger(key: str | None = None, path: Path | None = None) -> dict:
 
 
 def save_ledger(ledger: dict, path: Path | None = None) -> None:
-    path = Path(path or LEDGER_FILE)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(ledger, indent=1, default=str), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.write_text(path or LEDGER_FILE, json.dumps(ledger, indent=1, default=str))
+
+
+def standing_publish(ledger: dict) -> bool | None:
+    """Draft or Published, as the course stands: Published once anything on
+    the record went out published (one week sent again as a draft does not
+    make the course a draft); otherwise as the last send was; None if nothing
+    has been sent."""
+    records = (ledger.get("units") or {}).values()
+    if any(isinstance(r, dict) and r.get("published") for r in records):
+        return True
+    last = ledger.get("publish")
+    return last if isinstance(last, bool) else None
 
 
 def _now_iso() -> str:
@@ -88,9 +101,14 @@ def _fingerprint(rel: str, base: Path, known: dict, cache: dict,
                  small: bool = False) -> str | None:
     """sha256 of a media file; None if it isn't there. A file whose size and
     date match an earlier reading isn't read again (videos run to ~850 MB);
-    `small` files (captions) are simply read."""
+    `small` files (captions) are simply read. A file that is not on this
+    computer but was uploaded from it before counts as it was uploaded: the
+    copy in Canvas is what a deploy would keep."""
     path = base / rel
     if not path.is_file():
+        rec = known.get(rel)
+        if isinstance(rec, dict) and rec.get("id") is not None and rec.get("sha256"):
+            return rec["sha256"]
         return None
     if small:
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -126,13 +144,30 @@ def _plain(obj):
     return json.loads(json.dumps(obj, default=str))
 
 
+def _why(e: Exception) -> str:
+    """An error in a course file, in a line. YAML's own message runs to
+    several and names no file."""
+    if isinstance(e, yaml.YAMLError):
+        mark = getattr(e, "problem_mark", None)
+        what = getattr(e, "problem", None) or "it is not valid YAML"
+        # python-frontmatter hands YAML the text from the end of the first
+        # --- line, so YAML's line count (from 0) is one short of the file's
+        return (f"the settings between the --- lines can't be read ({what}"
+                + (f", near line {mark.line + 1}" if mark else "")
+                + "); a value with a colon in it needs quotes")
+    return f"missing {e}" if isinstance(e, KeyError) else str(e)
+
+
 def current(cfg: dict, root: Path, state: dict | None = None, cache: dict | None = None,
-            only=None, now=None) -> list[dict]:
+            only=None, now=None, texts: dict | None = None) -> list[dict]:
     """Every unit of the course, in module order then the course-wide ones,
     each with a `snapshot` of what a deploy would send for it right now.
 
     A unit that can't be planned (file gone, bad front matter) carries an
     `error` instead; nothing is raised for it. `only`: unit ids to limit to.
+    `texts`: {"syllabus": markdown, "welcome": markdown or None} to use in
+    place of reading those two files: a deploy passes the very text it is
+    sending, so the record can't differ from what went out.
     """
     state = state or {}
     cache = cache if cache is not None else {}
@@ -141,11 +176,14 @@ def current(cfg: dict, root: Path, state: dict | None = None, cache: dict | None
     base = Path(".")
     site = cfg["site_base"]
     syl_name = cfg.get("syllabus_file", "index.md")
-    try:
-        syllabus_md = frontmatter.load(str(root / syl_name)).content
-        syl_error = None
-    except (OSError, ValueError) as e:
-        syllabus_md, syl_error = "", f"{syl_name} could not be read: {e}"
+    syl_error = None
+    if texts is not None:
+        syllabus_md = texts.get("syllabus") or ""
+    else:
+        try:
+            syllabus_md = frontmatter.load(str(root / syl_name)).content
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            syllabus_md, syl_error = "", f"{syl_name} could not be read: {_why(e)}"
     order = deploy.module_order(cfg)
     positions = {name: i + 1 for i, name in enumerate(order)}
     stems = list(cfg["weeks"]) + list(cfg.get("extra") or [])
@@ -180,6 +218,10 @@ def current(cfg: dict, root: Path, state: dict | None = None, cache: dict | None
         if not (root / src).exists():
             unit["error"] = f"{src} is not there"
             continue
+        if syl_error and stem in cfg["weeks"]:
+            # its readings page is drawn from the syllabus
+            unit["error"] = syl_error
+            continue
         warnings = []
         try:
             doc = load_week(root / src)
@@ -187,15 +229,19 @@ def current(cfg: dict, root: Path, state: dict | None = None, cache: dict | None
             unit.update(title=c["module"], subtitle=doc.meta.get("title") or "",
                         opens=str(c["week_start"]), due=str(c["due"]),
                         live=deploy.is_live(c["week_start"], now))
-            media = assets.Media(cfg, base, warn=lambda rel, what: None)
+            media = assets.Media(cfg, base, warn=lambda rel, what: None, known=known)
             media.sync([stem], {stem: c.get("interview")})
             p = deploy.plan_week(stem, root, cfg, syllabus_md, media)
             snap = {"module": {"name": p["module"], "opens": p["unlock_at"],
                                "position": positions[stem]}}
             sources = {"module": src}
-            if stem == cfg["weeks"][0] and cfg.get("welcome_file") \
-                    and (root / cfg["welcome_file"]).exists():
-                welcome = frontmatter.load(str(root / cfg["welcome_file"])).content
+            welcome = None
+            if stem == cfg["weeks"][0] and cfg.get("welcome_file"):
+                if texts is not None:
+                    welcome = texts.get("welcome")
+                elif (root / cfg["welcome_file"]).exists():
+                    welcome = frontmatter.load(str(root / cfg["welcome_file"])).content
+            if welcome is not None:
                 snap["welcome"] = {"title": deploy.WELCOME_TITLE,
                                    "html": apply_canvas_style(render_html(welcome, site))}
                 sources["welcome"] = cfg["welcome_file"]
@@ -226,15 +272,17 @@ def current(cfg: dict, root: Path, state: dict | None = None, cache: dict | None
                 files[rel] = _fingerprint(rel, base, known, cache, small=what == "captions")
                 if files[rel] is None:
                     warnings.append(f"canvas/{rel} is not on this computer: {_MISSING[what]}")
+                elif not (base / rel).is_file():
+                    warnings.append(f"canvas/{rel} is not on this computer; the copy "
+                                    "already in Canvas is kept")
             if files:
                 snap["files"] = files
                 sources["files"] = "canvas/media/"
             if syl_error:
                 warnings.append(syl_error)
             unit.update(snapshot=_plain(snap), sources=sources, warnings=warnings)
-        except (ValueError, KeyError, TypeError, OSError, SystemExit) as e:
-            what = f"missing {e}" if isinstance(e, KeyError) else str(e)
-            unit["error"] = f"{src} can't be planned: {what}"
+        except (ValueError, KeyError, TypeError, OSError, SystemExit, yaml.YAMLError) as e:
+            unit["error"] = f"{src} can't be planned: {_why(e)}"
 
     if want(SYLLABUS):
         unit = {"id": SYLLABUS, "kind": "syllabus", "title": "Syllabus page",
@@ -252,8 +300,10 @@ def current(cfg: dict, root: Path, state: dict | None = None, cache: dict | None
             "id": IMAGE, "kind": "image", "title": "Course card image",
             "subtitle": "The picture on the Canvas dashboard", "opens": None, "due": None,
             "live": False, "sources": {"image": f"canvas/{rel}"},
-            "warnings": [] if sha else [f"canvas/{rel} is not on this computer: "
-                                        f"{_MISSING['image']}"],
+            "warnings": ([] if (base / rel).is_file() else
+                         [f"canvas/{rel} is not on this computer; the copy already in "
+                          "Canvas is kept"] if sha else
+                         [f"canvas/{rel} is not on this computer: {_MISSING['image']}"]),
             "error": None, "snapshot": _plain({"image": {"file": rel, "sha256": sha}})})
     return units
 
@@ -294,11 +344,26 @@ def part_label(key: str, snapshot: dict | None = None) -> str:
     }[key]
 
 
+def _same_part(key: str, old, new) -> bool:
+    if key == "files" and isinstance(old, dict) and isinstance(new, dict):
+        # a file that isn't on this computer can't be compared with the one
+        # that was sent: it is taken to be that one
+        return old.keys() == new.keys() and all(
+            old[k] == new[k] or (new[k] is None and old[k] is not None) for k in new)
+    return old == new
+
+
+def _to_publish(unit: dict, record: dict, publish: bool | None) -> bool:
+    """Sending as Published would publish something that isn't. (The other
+    way round is never a change that wants sending: Draft would hide it.)"""
+    return bool(publish) and not record.get("published") and _publishable(unit, True)
+
+
 def changed_parts(unit: dict, record: dict, publish: bool | None) -> list[str]:
     old, new = record.get("snapshot") or {}, unit["snapshot"] or {}
-    parts = [k for k in PARTS if k != "published" and old.get(k) != new.get(k)]
-    if publish is not None and bool(record.get("published")) != publish \
-            and _publishable(unit, publish):
+    parts = [k for k in PARTS
+             if k != "published" and not _same_part(k, old.get(k), new.get(k))]
+    if _to_publish(unit, record, publish):
         parts.append("published")
     return parts
 
@@ -329,15 +394,18 @@ def scan(cfg: dict, root: Path, state: dict, ledger: dict, publish: bool | None 
         elif not rec:
             u["status"] = "untracked"
         else:
-            parts = changed_parts(u, rec, publish)
-            if parts:
+            u["changed"] = [{"key": k, "source": u["sources"].get(k, ""),
+                             "label": ("Not published yet" if k == "published"
+                                       else part_label(k, u["snapshot"]))}
+                            for k in changed_parts(u, rec, publish)]
+            if rec.get("partial"):
+                # a send began and did not reach its end: whatever the files
+                # say, Canvas can't be taken to match
+                u["changed"].insert(0, {"key": "interrupted", "source": "",
+                                        "label": "The last update did not finish"})
+                u["notes"].insert(0, PARTIAL_NOTE)
+            if u["changed"]:
                 u["status"] = "changed"
-                u["changed"] = [{"key": k, "label": part_label(k, u["snapshot"]),
-                                 "source": u["sources"].get(k, "")} for k in parts]
-                for c in u["changed"]:
-                    if c["key"] == "published":
-                        c["label"] = ("Not published yet" if publish
-                                      else "Published now: Draft would hide it")
     return units
 
 
@@ -388,11 +456,24 @@ class Tracker:
             self.ledger["course_published"] = info["workflow_state"] == "available"
         self.snaps = {}
 
-    def prepare(self, only=None) -> None:
+    def prepare(self, only=None, texts=None) -> None:
         """Take the picture of what is about to go out (after the media sync,
-        so a file just uploaded isn't read a second time)."""
-        units = current(self.cfg, self.root, self.state, only=only)
+        so a file just uploaded isn't read a second time). `texts`: see
+        current()."""
+        units = current(self.cfg, self.root, self.state, only=only, texts=texts)
         self.snaps = {u["id"]: u for u in units if u["snapshot"] is not None}
+
+    def started(self, uid: str) -> None:
+        """Before a unit's first request. From here until sent(), Canvas may
+        hold part of it, so the record says so: a run that dies in between
+        must not leave the unit looking as it did before."""
+        if uid not in self.snaps:
+            return
+        rec = dict(self.ledger["units"].get(uid) or {"at": None, "snapshot": {}, "notes": []})
+        rec["partial"] = True
+        rec["published"] = bool(rec.get("published")) or self.publish
+        self.ledger["units"][uid] = rec
+        self.save()
 
     def sent(self, uid: str, notes=(), kept=()) -> None:
         """`kept`: parts this run left as Canvas has them (they stay on the
@@ -408,8 +489,22 @@ class Tracker:
             else:
                 snap.pop(part, None)
         notes = list(notes)
-        if unit["kind"] == "week" and "files" in snap:
+        for part, what in (("welcome", "The page"), ("readings", "The page"),
+                           ("prompt", "The discussion or assignment"),
+                           ("activity_verification", "The assignment")):
+            if part in before and part not in snap:
+                name = before[part].get("title") or before[part].get("name") or ""
+                note = (f"{what} '{name}' is no longer in your files, but it is still in "
+                        "Canvas: this tool never deletes. Remove it there if it should go.")
+                print(f"[left in Canvas] {note}")
+                notes.append(note)
+        if "files" in snap:
             snap["files"] = dict(snap["files"])
+            for rel, sha in snap["files"].items():
+                # not on this computer this time: Canvas keeps what it had
+                if sha is None and (before.get("files") or {}).get(rel) is not None:
+                    snap["files"][rel] = before["files"][rel]
+        if unit["kind"] == "week" and "files" in snap:
             for key, cap in (self.state.get("captions") or {}).items():
                 rel = ((self.cfg.get("interviews") or {}).get(key) or {}).get("captions")
                 if rel in snap["files"] and (cap or {}).get("status") == "pending":
@@ -630,13 +725,10 @@ def details(unit: dict, record: dict | None, publish: bool | None = None) -> lis
     out = []
     for key in PARTS:
         if key == "published":
-            if record and publish is not None and bool(record.get("published")) != publish \
-                    and _publishable(unit, publish):
+            if record and _to_publish(unit, record, publish):
                 out.append({"key": key, "label": part_label(key), "source": "", "state":
-                            "changed", "fields": [{
-                                "label": "In Canvas",
-                                "old": "Published" if record.get("published") else "Draft",
-                                "new": "Published" if publish else "Draft"}]})
+                            "changed", "fields": [{"label": "In Canvas", "old": "Draft",
+                                                   "new": "Published"}]})
             continue
         if key not in old and key not in new:
             continue
@@ -650,7 +742,7 @@ def details(unit: dict, record: dict | None, publish: bool | None = None) -> lis
         elif key not in old:
             part["state"] = "added"
         else:
-            part["state"] = "same" if a == b else "changed"
+            part["state"] = "same" if _same_part(key, a, b) else "changed"
         if key in HTML_PARTS and b:
             part["html"] = b.get("html") or ""
         if part["state"] == "changed":

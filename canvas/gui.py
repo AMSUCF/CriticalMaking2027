@@ -35,6 +35,7 @@ import yaml
 import canvas_session
 import changes
 import deploy
+import fileio
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "gui.html"
@@ -91,9 +92,6 @@ class Job:
             return "ok"
         if line.startswith(("uploaded: ", "captions: ")):
             return "ok"
-        if line.startswith("[frozen] "):
-            self.done += 1
-            return "warn"
         if line.startswith("["):
             return "warn"
         return "info"
@@ -197,8 +195,7 @@ class App:
         key = changes.course_key(base, course_id) if base else None
         ledger = changes.load_ledger(key)
         if publish is None:
-            publish = ledger.get("publish")
-            publish = publish if isinstance(publish, bool) else None
+            publish = changes.standing_publish(ledger)
         with self.scan_lock:
             units = changes.scan(cfg, root, self._state(), ledger, publish, cache=self.cache)
         return units, ledger, publish
@@ -229,7 +226,7 @@ class App:
         }
         out["session"] = canvas_session.saved_user(base) if base else None
         out["publish"] = publish
-        out["last_publish"] = ledger.get("publish")
+        out["last_publish"] = changes.standing_publish(ledger)
         out["units"] = [_summary(u) for u in units]
         out["advice"] = changes.advice(units)
         return out
@@ -308,10 +305,28 @@ class App:
         except ValueError as e:
             return 409, {"error": str(e)}
         by_id = {u["id"]: u for u in units}
+
+        def by_name(chosen):
+            flags = []
+            for u in chosen:
+                if u["kind"] == "week":
+                    flags += ["--week", u["id"]]
+            # --breaks is every break module: this course has the one
+            for kind, flag in (("syllabus", "--syllabus"), ("break", "--breaks"),
+                               ("image", "--course-image")):
+                if any(u["kind"] == kind for u in chosen):
+                    flags.append(flag)
+            return flags
+
         argv = []
         if body.get("all") is True:
             chosen = [u for u in units if u["status"] != "error" and (force or not u["live"])]
-            argv.append("--all")
+            if any(u["status"] == "error" for u in units):
+                # --all would stop at the file that can't be read: the rest
+                # goes by name, as the page said it would
+                argv += by_name(chosen)
+            else:
+                argv.append("--all")
             title, what = "Updating the entire course", "the entire course"
         else:
             ids = body.get("units")
@@ -327,13 +342,7 @@ class App:
             if live and not force:
                 return 409, {"error": f"{', '.join(live)} is open to students. Updating "
                                       "it has to be asked for outright."}
-            for u in chosen:
-                if u["kind"] == "week":
-                    argv += ["--week", u["id"]]
-            for kind, flag in (("syllabus", "--syllabus"), ("break", "--breaks"),
-                               ("image", "--course-image")):
-                if any(u["kind"] == kind for u in chosen):
-                    argv.append(flag)
+            argv += by_name(chosen)
             if len(chosen) == 1:
                 what, title = chosen[0]["title"], f"Updating {chosen[0]['title']}"
             else:
@@ -420,7 +429,10 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return {}
         if not 0 < length <= 1_000_000:
             return {}
         try:
@@ -544,7 +556,7 @@ def app_url(app: App) -> str:
 def _already_running() -> str | None:
     """The address of a copy that is already up, if there is one."""
     try:
-        info = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+        info = json.loads(fileio.read_text(LOCK_FILE))
         port, secret = int(info["port"]), str(info["secret"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -561,11 +573,8 @@ def _already_running() -> str | None:
 
 
 def _write_lock(app: App) -> None:
-    tmp = LOCK_FILE.with_name(LOCK_FILE.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"port": app.port, "secret": app.secret, "pid": os.getpid()}, fh)
-    os.replace(tmp, LOCK_FILE)
+    fileio.write_text(LOCK_FILE, json.dumps({"port": app.port, "secret": app.secret,
+                                             "pid": os.getpid()}), mode=0o600)
 
 
 def main(argv=None) -> int:

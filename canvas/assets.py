@@ -86,11 +86,15 @@ class Media:
     deployed. `pdfs(stem)` and `video_id(key)` answer for the planner."""
 
     def __init__(self, cfg, base: Path, client=None, state=None, warn=_warn_missing,
-                 before_upload=None, after_upload=None):
+                 before_upload=None, after_upload=None, known=None):
         """warn(rel, what) is told of each listed file that isn't there;
         before_upload() / after_upload() run around every upload (a deploy
-        uses them to stop when asked and to save what it has learned)."""
+        uses them to stop when asked and to save what it has learned).
+        known: for a dry run, the uploads an earlier live run recorded
+        (state["files"]), so a file that is in Canvas but not on this
+        computer still counts as there."""
         self.cfg, self.base, self.client = cfg, Path(base), client
+        self.known = known if isinstance(known, dict) else {}
         self.warn = warn
         self.before_upload = before_upload or (lambda: None)
         self.after_upload = after_upload or (lambda: None)
@@ -144,6 +148,16 @@ class Media:
     def _file(self, rel, kind):
         path = self.base / rel
         if not path.is_file():
+            # not on this computer, but an earlier run put it in Canvas: that
+            # copy stays, and so does every link to it (the media folder lives
+            # on one machine; an edit made from another must not strip it)
+            rec = (self.files if self.live else self.known).get(rel)
+            if isinstance(rec, dict) and rec.get("id") is not None:
+                if self.live:
+                    print(f"[kept] {rel} is not on this computer; the copy already in "
+                          f"Canvas stays")
+                    return rec["id"]
+                return f"FILE-{path.name}"
             self.warn(rel, kind)
             return None
         if not self.live:

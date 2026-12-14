@@ -399,6 +399,7 @@ let lastScan = 0;
 let lastRequest = null;  // to offer "Try again"
 let dismissed = null;    // the id of a finished run the person has put away
 let adviceAtEnd = null;  // what needed sending when the run on show finished
+let scanError = null;    // why the last look at the files failed, if it did
 
 const unit = (id) => S.units.find((u) => u.id === id);
 const pub = () => (mode !== null ? mode : (typeof S?.publish === 'boolean' ? S.publish : null));
@@ -435,7 +436,22 @@ async function refresh(quiet) {
   const q = mode === null ? '' : `?publish=${mode ? 1 : 0}`;
   let data;
   try { data = await api('/api/status' + q); }
-  catch (e) { return; }
+  catch (e) {
+    if (gone) return;
+    scanError = e.message || 'The check did not finish.';
+    if (S) render();
+    else {
+      $('verdict').className = 'block verdict is-setup';
+      $('verdict').replaceChildren(
+        h('div', { class: 'eyebrow' }, h('span', null, 'Not checked'),
+          h('button', { class: 'btn small', type: 'button', onclick: () => refresh() }, 'Check again')),
+        h('h2', { id: 'verdict-h' }, 'Your course files could not be checked.'),
+        h('p', { class: 'lede' }, scanError));
+    }
+    say('Your course files could not be checked.');
+    return;
+  }
+  scanError = null;
   S = data;
   lastScan = Date.now();
   if (S.job && S.job.id !== dismissed && (!job || job.id !== S.job.id)) { job = S.job; jobLines = []; if (!polling) pollJob(); }
@@ -480,6 +496,10 @@ function renderVerdict() {
     h('span', null, S.setup ? 'Not set up yet' : `Checked your files ${sentWhen(new Date(lastScan).toISOString())}`),
     h('button', { class: 'btn small', type: 'button', onclick: () => refresh() }, 'Check again'));
   kids.push(eyebrow);
+  if (scanError) {
+    kids.push(h('div', { class: 'aside-note bad', role: 'alert' }, h('b', null, 'The last check did not finish. '),
+      `${scanError} What is shown here is from ${sentWhen(new Date(lastScan).toISOString())}, and may be out of date.`));
+  }
 
   if (S.setup && !S.units.length) {
     box.className = 'block verdict is-setup';
@@ -494,11 +514,15 @@ function renderVerdict() {
   let cls = 'is-changed', title, lede, primary = null, secondary = null;
   const all = () => askRun({ all: true });
   if (a.kind === 'none') {
-    cls = held.length ? 'is-changed' : '';
-    title = held.length ? 'Nothing to send, but changes are waiting.' : 'Canvas is up to date.';
+    const unread = a.errors.length;
+    cls = held.length || unread ? 'is-changed' : '';
+    title = held.length ? 'Nothing to send, but changes are waiting.'
+      : unread ? `Up to date, apart from ${plural(unread, 'part', 'parts')} that can’t be read.`
+        : 'Canvas is up to date.';
     lede = held.length
       ? 'Everything that is not yet open to students matches Canvas. The changes below are in weeks students can already see, so they are held until you say.'
-      : `All ${total} parts of the course match what was last sent: every week, the Syllabus page and the course image.`;
+      : unread ? `The other ${total - unread} parts of the course match what was last sent. What can’t be read is listed below: fix the file, then check again.`
+        : `All ${total} parts of the course match what was last sent: every week, the Syllabus page and the course image.`;
     secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Update the entire course anyway');
   } else if (a.kind === 'first') {
     cls = 'is-first';
@@ -519,7 +543,7 @@ function renderVerdict() {
     secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Update the entire course');
   } else if (a.kind === 'some') {
     title = `${ready.length} parts of the course have changed.`;
-    lede = `The other ${total - ready.length - held.length} match Canvas, so sending just these is enough.`;
+    lede = `The other ${total - ready.length - held.length - a.errors.length} match Canvas, so sending just these is enough.`;
     primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: () => askRun({ ids: ready }) }, `Update these ${ready.length}`);
     secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Update the entire course');
   } else {
@@ -655,8 +679,9 @@ function askRun(sel) {
   const title = sel.all ? 'Update the entire course?' : (ids.length === 1 ? `Update ${unit(ids[0]).title}?` : `Update these ${ids.length}?`);
   const body = h('div', { class: 'dlg-body' });
 
+  const count = h('span');
   if (sel.all) {
-    body.append(h('p', null, `Every week, the break, the Syllabus page and the course image are sent again: ${plural(open.length, 'part', 'parts')} of the course.`));
+    body.append(h('p', null, 'Every week, the break, the Syllabus page and the course image are sent again: ', count, ' of the course.'));
     if (live.length) {
       body.append(h('label', { class: 'choice' },
         h('input', { type: 'checkbox', onchange: (e) => { alsoLive = e.target.checked; paint(); } }),
@@ -677,7 +702,7 @@ function askRun(sel) {
     }
   }
   const warn = h('div', { class: 'aside-note bad', hidden: true },
-    h('b', null, 'This hides work from students. '), 'This course has been sent as Published. Sending as Draft unpublishes the pages, discussions and assignments in what you update.');
+    h('b', null, 'This hides work from students. '), 'What you are about to update is published now. Sending it as Draft unpublishes its pages, discussions and assignments.');
   const radio = (value, label, text) => h('label', { class: 'choice' },
     h('input', { type: 'radio', name: 'confirm-mode', checked: chosen === value, onchange: () => { chosen = value; paint(); } }),
     h('div', null, h('b', null, label), h('span', null, text)));
@@ -691,8 +716,13 @@ function askRun(sel) {
     error);
 
   function paint() {
-    go.disabled = chosen === null;
-    warn.hidden = !(chosen === false && (S.last_publish === true || S.course.published === true));
+    const sending = sel.all ? open.concat(alsoLive ? live : []) : ids;
+    count.textContent = plural(sending.length, 'part', 'parts');
+    go.disabled = chosen === null || !sending.length;
+    // Draft hides what is published now: said for what this run would touch
+    const hides = sending.some((id) => unit(id).published === true
+      || (unit(id).status === 'untracked' && (S.last_publish === true || S.course.published === true)));
+    warn.hidden = !(chosen === false && hides);
   }
   go.addEventListener('click', async () => {
     go.disabled = true;
@@ -905,7 +935,7 @@ async function openDetail(id) {
   dlg.replaceChildren(h('div', { class: 'dlg' }, head(u), body, foot));
 }
 
-const PART_STATE = { changed: ['changed', 'Changed'], added: ['new', 'New'], dropped: ['changed', 'Removed'], same: ['same', 'Same'], unsent: ['untracked', 'To send'] };
+const PART_STATE = { changed: ['changed', 'Changed'], added: ['new', 'New'], dropped: ['changed', 'No longer sent'], same: ['same', 'Same'], unsent: ['untracked', 'To send'] };
 function part(p) {
   const [cls, word] = PART_STATE[p.state];
   const body = h('div', { class: 'part-body' });
@@ -917,7 +947,7 @@ function part(p) {
   if (p.diff && p.diff.length) body.append(diff(p.diff));
   if (p.markup_only) body.append(h('p', { style: 'margin: 6px 0 0' }, 'The wording is the same; only the formatting or a link behind the text has changed.'));
   if (p.files) body.append(h('ul', { class: 'filelist' }, p.files.map((f) => h('li', null, h('code', null, f.file), ': ', f.change))));
-  if (p.state === 'dropped') body.append(h('p', { style: 'margin: 0' }, 'No longer part of this week.'));
+  if (p.state === 'dropped') body.append(h('p', { style: 'margin: 0' }, 'No longer in your files. Updating does not take it out of Canvas: this tool never deletes. Remove it there if it should go.'));
   let show = null;
   if (p.html !== undefined) {
     show = h('button', { class: 'btn small quiet', type: 'button', 'aria-expanded': 'false' }, 'Show the page', h('span', { class: 'vh' }, `: ${p.label}`));

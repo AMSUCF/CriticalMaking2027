@@ -25,6 +25,7 @@ import yaml
 from dotenv import load_dotenv
 
 import assets
+import fileio
 from converter import (TZ, apply_canvas_style, due_at_utc, extract_readings, load_week,
                        lock_at_utc, render_html, split_section, unlock_at_utc)
 
@@ -161,22 +162,53 @@ def module_order(cfg: dict) -> list[str]:
 def _load_state() -> dict:
     if not STATE_FILE.exists():
         return {}
-    text = STATE_FILE.read_text(encoding="utf-8").strip()
+    text = fileio.read_text(STATE_FILE).strip()
     return json.loads(text) if text else {}
 
 
 def _save_state(state: dict) -> None:
     """Whole or not at all: a run saves as it goes, and the page may be
     reading the file at the same moment."""
-    tmp = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
-    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
-    os.replace(tmp, STATE_FILE)
+    fileio.write_text(STATE_FILE, json.dumps(state, indent=2))
 
 
 def _stop_check() -> None:
     if STOP.is_set():
         raise SystemExit("Stopped, as asked. What had already gone to Canvas stays "
                          "there and is on record; the rest was not sent.")
+
+
+def _read_texts(root: Path, cfg: dict, want_welcome: bool,
+                quiet: bool = False) -> tuple[str, str | None]:
+    """(the syllabus markdown, the welcome page's or None), as the files
+    stand at this moment."""
+    def read(name):
+        try:
+            return frontmatter.load(str(root / name)).content
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            raise SystemExit(f"{name} could not be read: {e}")
+
+    syllabus_md = read(cfg["syllabus_file"])
+    welcome_md = None
+    if want_welcome and cfg.get("welcome_file"):
+        if (root / cfg["welcome_file"]).exists():
+            welcome_md = read(cfg["welcome_file"])
+        elif not quiet:
+            print(f"[missing] {cfg['welcome_file']} not found; no Welcome page")
+    return syllabus_md, welcome_md
+
+
+def _rubric_in_open_week(cfg: dict, root: Path, now: datetime) -> bool:
+    """Is the course rubric attached to a week students can already see?
+    Changing the rubric changes it there too."""
+    for stem in list(cfg["weeks"]) + list(cfg.get("extra") or []):
+        try:
+            c = load_week(root / f"{stem}.md").canvas
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        if c.get("rubric") and is_live(c["week_start"], now):
+            return True
+    return False
 
 
 def _course_root(cfg: dict) -> Path:
@@ -342,9 +374,6 @@ def main(argv=None) -> int:
                  "--sign-in, --sign-out)")
     course_wide = args.syllabus or args.breaks or args.course_image
 
-    syl_path = root / cfg["syllabus_file"]
-    syllabus_md = frontmatter.load(str(syl_path)).content
-
     present = []
     for s in stems:
         if (root / f"{s}.md").exists():
@@ -357,6 +386,9 @@ def main(argv=None) -> int:
             docs[s] = load_week(root / f"{s}.md").canvas
         except ValueError as e:
             bad.append(str(e))
+        except yaml.YAMLError as e:
+            bad.append(f"{s}.md: the settings between the --- lines can't be read ("
+                       + " ".join(str(e).split()) + ")")
     if bad:
         raise SystemExit("fix the front matter first:\n  " + "\n  ".join(bad))
     keys = {s: docs[s].get("interview") for s in present}
@@ -382,16 +414,15 @@ def main(argv=None) -> int:
                 breaks.append(b)
     positions = {name: i + 1 for i, name in enumerate(module_order(cfg))}
     av = cfg.get("activity_verification")
-    welcome_md = None
-    if cfg.get("welcome_file") and cfg["weeks"][0] in present:
-        wpath = root / cfg["welcome_file"]
-        if wpath.exists():
-            welcome_md = frontmatter.load(str(wpath)).content
-        else:
-            print(f"[missing] {cfg['welcome_file']} not found; no Welcome page")
+    want_welcome = cfg["weeks"][0] in present
+    syllabus_md, welcome_md = _read_texts(root, cfg, want_welcome)
 
     if args.dry_run:
-        media = assets.Media(cfg, Path("."))
+        try:
+            known = _load_state().get("files")
+        except (OSError, ValueError):
+            known = None
+        media = assets.Media(cfg, Path("."), known=known)
         media.sync(present, keys)
         plans = [plan_week(s, root, cfg, syllabus_md, media) for s in present]
         prev = Path("preview")
@@ -452,21 +483,30 @@ def main(argv=None) -> int:
             media.sync(present, keys)
         except requests.RequestException as e:
             raise SystemExit(f"media upload failed: {e}")
+        # read again, now: signing in and uploading can take minutes, and
+        # what is sent has to be what goes on the record
+        syllabus_md, welcome_md = _read_texts(root, cfg, want_welcome, quiet=True)
         plans = [plan_week(s, root, cfg, syllabus_md, media, course_path, api_base)
                  for s in present]
         tracker.prepare(present + [changes.break_id(b["module"]) for b in breaks]
-                        + [changes.SYLLABUS, changes.IMAGE])
+                        + [changes.SYLLABUS, changes.IMAGE],
+                        texts={"syllabus": syllabus_md, "welcome": welcome_md})
+        hold_rubric = not args.force and _rubric_in_open_week(cfg, root, now)
         _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
-                syllabus_md, now, tracker)
+                syllabus_md, now, tracker, hold_rubric)
         if args.course_image and cfg.get("course_image"):
             _stop_check()
             try:
                 fid = media.course_image(cfg["course_image"])
-                if fid is not None and state.get("course_image_id") != fid:
-                    client.set_course_image(fid)
-                    state["course_image_id"] = fid
-                    print("deployed: course image")
+                if fid is None and not (plans or breaks or args.syllabus):
+                    raise SystemExit(f"{cfg['course_image']} is not on this computer, so "
+                                     "the course image was not sent.")
                 if fid is not None:
+                    tracker.started(changes.IMAGE)
+                    if state.get("course_image_id") != fid:
+                        client.set_course_image(fid)
+                        state["course_image_id"] = fid
+                        print("deployed: course image")
                     tracker.sent(changes.IMAGE)
             except requests.RequestException as e:
                 raise SystemExit(f"deploy failed at 'course image': {e}")
@@ -475,14 +515,19 @@ def main(argv=None) -> int:
         raise SystemExit(f"could not sign in to Canvas: {e}; run it again: every "
                          f"write is an upsert")
     finally:
-        _save_state(state)
-        tracker.save()
-        save_session()
+        # each on its own: one that can't be written must not cost the others
+        for what, save in (("the Canvas ids", lambda: _save_state(state)),
+                           ("the record of what was sent", tracker.save),
+                           ("the sign-in", save_session)):
+            try:
+                save()
+            except OSError as e:
+                print(f"[warning] could not save {what}: {e}")
     return 0
 
 
 def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
-            syllabus_md, now, tracker) -> None:
+            syllabus_md, now, tracker, hold_rubric: bool = False) -> None:
     """Send each module in course order. After each one, what it sent goes
     on the record and the Canvas ids are saved, so a run that is stopped (or
     whose window is closed) loses nothing it had done."""
@@ -506,6 +551,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
             if name in break_by_name:
                 _stop_check()
                 b = break_by_name[name]
+                tracker.started(changes.break_id(name))
                 known = state.setdefault("breaks", {}).get(name)
                 mid = client.upsert_module(name, unlock_at=unlock_at_utc(b["week_start"]),
                                            published=args.publish or None,
@@ -521,6 +567,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
                 continue
             _stop_check()
             notes, kept = [], []
+            tracker.started(p["stem"])
             st = state.setdefault(p["stem"], {})
             module_id = client.upsert_module(p["module"], unlock_at=p["unlock_at"],
                                              published=args.publish or None,
@@ -567,8 +614,13 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
                         st["assignment_id"] = topic["assignment_id"]
                     client.add_to_module(module_id, "Discussion", topic["id"], pos)
                 pos += 1
-                if p["rubric"]:
-                    _attach_rubric(client, cfg, state, st, p)
+                if p["rubric"] and not _attach_rubric(client, cfg, state, st, p,
+                                                      hold_rubric):
+                    kept.append("rubric")
+                    notes.append(
+                        "The rubric was not changed in Canvas, because a week already "
+                        "open to students is graded with it too. To change it "
+                        "everywhere, update an open week with \"Update anyway\".")
             if av and p["stem"] == av.get("module_of"):
                 if av_is_live(av, now) and not args.force:
                     print(f"[frozen] {av['name']} opened {av['open']} and is live; "
@@ -595,6 +647,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
 
     if args.syllabus:
         _stop_check()
+        tracker.started(changes.SYLLABUS)
         try:
             state["syllabus_url"] = page(
                 "Syllabus", apply_canvas_style(render_html(syllabus_md, cfg["site_base"])),
@@ -626,18 +679,20 @@ def _deploy_readings(client, p, st, page) -> bool:
     return True
 
 
-def _attach_rubric(client, cfg, state, st, p) -> None:
+def _attach_rubric(client, cfg, state, st, p, hold: bool = False) -> bool:
     """Create the course rubric once (its id kept in state), then associate
-    it with this week's assignment for grading."""
+    it with this week's assignment for grading. `hold`: leave an existing
+    rubric's wording as Canvas has it (weeks open to students use it too).
+    False if the rubric in Canvas was left differing from course.yml."""
     import requests
     aid = st.get("assignment_id")
     rcfg = cfg.get("rubric")
     if not rcfg:
         print(f"  [rubric] {p['stem']} asks for a rubric but course.yml has none")
-        return
+        return True
     if not aid:
         print(f"  [rubric] no assignment id for {p['graded_title']}; rubric not attached")
-        return
+        return True
     title, criteria = rcfg["title"], rcfg["criteria"]
     sha = _sha(rcfg)
     use = not p["extra_credit"]   # a 0-point extra credit can't be graded by it
@@ -653,7 +708,7 @@ def _attach_rubric(client, cfg, state, st, p) -> None:
             state["rubric"] = {"id": rid, "sha256": sha}
             st["rubric_association_id"] = assoc
             print(f"  rubric: created '{title}' ({rid})")
-            return
+            return True
         rs = state["rubric"] = {"id": found, "sha256": None}
     try:
         assoc = client.associate_rubric(rs["id"], aid, known_id=st.get("rubric_association_id"),
@@ -665,9 +720,14 @@ def _attach_rubric(client, cfg, state, st, p) -> None:
         assoc = client.associate_rubric(rs["id"], aid, use_for_grading=use)
     st["rubric_association_id"] = assoc
     if rs.get("sha256") != sha:
+        if hold:
+            print(f"  [frozen] rubric '{title}' not changed: a week already open to "
+                  "students is graded with it (pass --force to change it everywhere)")
+            return False
         rs["id"] = client.update_rubric(rs["id"], title, criteria, association_id=assoc)
         rs["sha256"] = sha
         print(f"  rubric: updated '{title}'")
+    return True
 
 
 if __name__ == "__main__":

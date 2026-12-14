@@ -77,6 +77,7 @@ Canvas, and says what to do at the top:
 | **Nothing has gone to Canvas yet.** | A new course shell. | **Send the entire course** |
 | **There is no record yet of what Canvas has.** | The course was deployed before this page existed (see [The first time](#the-first-time)). | **Update the entire course** |
 | **Nothing to send, but changes are waiting.** | The only changes are in weeks already open to students (below). | none |
+| **Up to date, apart from 1 part that can't be read.** | A file has a slip in it (its row says which file and roughly where). Everything else is compared as usual, and an update of the entire course leaves that part out. | none |
 
 **Update the entire course** is always there as the second button, and an
 update can always be run again: every write replaces what is there. **Check
@@ -109,12 +110,16 @@ rubric; a re-exported video marks its week's Files.
 ### Draft or Published
 
 The switch under the buttons is the deployer's `--publish`: **Draft** sends
-everything unpublished, **Published** sends it visible to students. The page
-remembers the last choice, and treats it as part of the comparison: turn a
+everything unpublished, **Published** sends it visible to students. Turn a
 Draft course to Published and every part shows as *Not published yet*,
-because each one has to be sent again to be published. Sending a part of a
-published course as Draft would hide it from students; the page warns before
-doing that.
+because each one has to be sent again to be published.
+
+The other direction is never suggested. Once any part has gone out
+Published, the page starts on Published, and a part that is published in
+Canvas is not shown as changed just because the switch says Draft. Sending a
+published part as Draft would hide it from students; the page warns before
+doing that, and sending one week as a Draft does not turn the rest of the
+course into one.
 
 ### Weeks already open to students
 
@@ -133,6 +138,11 @@ with the deployer's full output under *Everything the deployer said*.
 **Stop** ends the run before the next module: what has gone to Canvas stays
 there and is on record, so the page then shows exactly what is left.
 
+If a run dies in the middle of a week (the connection drops, Canvas refuses
+something), that week is marked **The last update did not finish** until it
+is sent again: some of it reached Canvas and some did not, and the page does
+not guess which.
+
 ### The first time
 
 In a course that was deployed before this page existed, every row says **No
@@ -149,6 +159,10 @@ by hand in Canvas (or by a co-instructor) is invisible to the page, and the
 next update of that week replaces it. The deployer's rules for what it keeps
 still apply: a hand-embedded interview video survives
 ([below](#hand-uploading-an-interview-fallback)).
+
+The deployer never deletes. Take a part out of the files (the welcome page,
+a week's readings, its discussion prompt) and the page lists it as **No
+longer sent**: it stays in Canvas as it was until you remove it there.
 
 ### What it keeps and who can reach it
 
@@ -376,7 +390,9 @@ is **gitignored** — they are never committed and never go on the public site.
 **Missing media never fails a run.** A configured PDF that doesn't exist is
 left off the page; a missing video (or `video: null`) gets the placeholder
 *"The interview with {guest} will be posted here."* — dry run and live alike,
-with a `[missing media]` line.
+with a `[missing media]` line. A file that an earlier run did upload, and that
+is missing only from this computer, is not taken out: the copy in Canvas
+stays, with a `[kept]` line.
 
 ### Hand-uploading an interview (fallback)
 
@@ -414,6 +430,12 @@ Verification freezes at its `open` date and break modules at their
 (ideally with `--week`) for a deliberate fix to something live. On the Update
 Canvas page these are the weeks marked **Open to students**.
 
+The Making Exercise rubric is shared by every week that uses it, so an edit
+to it in `course.yml` would reach the open weeks too. While a week that uses
+the rubric is open, the rubric is left as it is in Canvas (`[frozen] rubric
+… not changed`), the weeks sent are noted as still having the old one, and
+`--force` sends it.
+
 ## The state file
 
 `canvas/.state.json` (gitignored) holds the Canvas ids per stem
@@ -431,6 +453,11 @@ saved sign-in, and deleting it just means signing in again.
 `canvas/.deployed.json` (also gitignored) is the record the Update Canvas
 page compares against: what each live deploy sent, per week. See
 [What it keeps](#what-it-keeps-and-who-can-reach-it).
+
+All of these are written through `fileio.py`: to a temporary file that is
+then swapped in, tried again for a moment if another program has the file
+open. A run that fails still saves each of them; if one cannot be saved, the
+run says which.
 
 The rubric is created once (with the first exercise that asks for it) and
 then associated with each exercise's assignment for grading. Editing the
@@ -481,6 +508,16 @@ its own fake Canvas.
 - **422 "Invalid Authenticity Token"** — the saved session has gone stale in
   a way Canvas didn't report as signed out: `--sign-in` for a fresh one.
 - **Failed part-way** — rerun; every write is an idempotent upsert.
+- **"[kept] … is not on this computer; the copy already in Canvas stays"** —
+  a video, caption or PDF that was uploaded before is missing from
+  `canvas/media/` here (another computer, a cleared folder). Its links keep
+  pointing at the copy in Canvas. A file that was never uploaded is left
+  off, as before, with a `[missing media]` line.
+- **"… is not on this computer, so the course image was not sent"** — the
+  same for the course image when it is the only thing asked for.
+- **A row says "Can't be read"** — the message names the file and the line.
+  The usual cause is a colon in an unquoted value between the `---` lines:
+  put the value in quotes.
 - **The page says "Update Canvas has stopped"** — the console window was
   closed. Start `update-canvas.bat` again; a new page opens.
 - **The page shows a week as Changed that you didn't touch** — open **See
