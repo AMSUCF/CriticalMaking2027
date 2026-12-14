@@ -1,0 +1,23 @@
+# --- Yours alone: never commit these -------------------------------------
+# Your Canvas sign-in. As secret as a password.
+.session.json
+# What the tool remembers about a course (inside each course folder).
+.courier/
+# Which course folders you have open, and the delivery counter.
+.courier-settings.json
+# Where the running page is, while it is running.
+.courier-page.json
+# Canvas exports on their way in.
+.uploads/
+
+# --- Your own courses ------------------------------------------------------
+# Imports and new courses land in courses/. They are yours, not the tool's:
+# keep them out of the tool's repository (a course folder makes a fine
+# repository of its own).
+courses/
+
+# --- Python ----------------------------------------------------------------
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

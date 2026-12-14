@@ -1,0 +1,73 @@
+# ---------------------------------------------------------------------------
+#  course.yml: the front desk of the course.
+#
+#  This is the SAMPLE course: a pretend class, here so you can press every
+#  button without breaking anything real. Lines that start with # are notes
+#  to you; the tool ignores them. Change anything and watch the Update page
+#  notice.
+# ---------------------------------------------------------------------------
+
+# The name this tool shows at the top of its page. (Canvas keeps its own
+# name for the course; this does not change it.)
+title: "BASK 101: Underwater Basket Weaving"
+
+# Every date in the course is read in this time zone.
+# Others: America/Chicago, America/Denver, America/Los_Angeles, Europe/London…
+time_zone: America/New_York
+
+# The modules, in the order Canvas should list them. Each name is a folder
+# inside modules/. To move a module, move its line. To add one, make the
+# folder (copy an existing one) and add a line.
+modules:
+  - start-here
+  - week-1-reeds
+  - week-2-patterns
+  - spring-break
+  - final-basket
+
+# Things that live in the course but in no module. Here: the home page.
+# (Paths are from this folder.)
+not_in_modules:
+  - page: pages/home.md
+
+# The assignment groups, and how much of the final grade each is worth.
+# Leave the weights off and Canvas simply adds up points.
+assignment_groups:
+  - name: Participation
+    weight: 30
+  - name: Baskets
+    weight: 70
+
+# Rubrics, by name. An assignment or discussion asks for one with
+#     rubric: Weaving rubric
+# in its own file. Edit a rubric here and every item that uses it is updated.
+rubrics:
+  Weaving rubric:
+    criteria:
+      - name: Craft
+        details: The weave is even and holds its shape.
+        points: 10
+        ratings:
+          - {name: Watertight, points: 10}
+          - {name: A little leaky, points: 6}
+          - {name: Sunk, points: 0}
+      - name: Reflection
+        details: You say what you tried, what happened, and what you would change.
+        points: 10          # no ratings listed: Canvas gets "Full marks / No marks"
+
+# The picture on the course's card on the Canvas dashboard.
+course_image: files/course-card.png
+
+# A coloured band with a label at the top of every page. Delete these three
+# lines if you would rather not have one.
+banner:
+  label: BASK 101
+  color: "#0b5c7a"      # the band
+  accent: "#ffd23f"     # the label
+
+# Dates written without a time are due at this time of day.
+due_time: "23:59"
+
+# A safety catch. Uncomment it, and sending stops unless the Canvas course's
+# code contains this text: so this course can't land in the wrong shell.
+# expect_course_code: BASK101

@@ -1,0 +1,1365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Course Courier</title>
+<!--
+  Course Courier's page.
+
+  It is dressed as a 1998 homepage (starfield, marquee, grey windows) but
+  built the modern way: CSS grid, no layout tables, no <marquee>, no
+  <blink>, and it folds down to a phone. Nothing here is fetched from the
+  internet: the fonts are the ones on your computer, and the logo, the
+  pigeon and the counter are drawn by the script at the bottom from little
+  grids of dots.
+
+  The page never talks to Canvas. It asks the program that served it
+  (gui.py) what the course files look like, and asks it to do things.
+-->
+<script nonce="__NONCE__">
+/* "Calm mode" is remembered; set it before anything is drawn. */
+try { if (localStorage.getItem('course-courier-calm') === '1') document.documentElement.setAttribute('data-calm', ''); } catch (e) {}
+</script>
+<style>
+:root {
+  --lime: #39ff14; --magenta: #ff00ff; --cyan: #00ffff; --yellow: #ffff00;
+  --pink: #ff1493; --orange: #ff6600; --red: #d40000; --blue: #0000ff;
+  --void: #00001c; --chrome: #c0c0c0; --chrome-dark: #808080; --chrome-light: #fff;
+  --navy: #000080;
+  --comic: "Comic Sans MS", "Comic Neue", "Chalkboard SE", "Comic Relief", cursive;
+  --ui: Tahoma, "MS Sans Serif", Geneva, Verdana, sans-serif;
+  --mono: "Courier New", Courier, monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; color: var(--lime); font: 16px/1.5 var(--comic);
+  background-color: var(--void);
+  /* the tiled night sky: six stars, repeated for ever */
+  background-image:
+    radial-gradient(1.5px 1.5px at 20px 30px, #fff, transparent 60%),
+    radial-gradient(1px 1px at 90px 80px, #9ff, transparent 60%),
+    radial-gradient(2px 2px at 150px 20px, #ff9, transparent 60%),
+    radial-gradient(1px 1px at 60px 140px, #f9f, transparent 60%),
+    radial-gradient(1.5px 1.5px at 170px 160px, #fff, transparent 60%),
+    radial-gradient(1px 1px at 120px 110px, #fff, transparent 60%);
+  background-size: 200px 200px;
+}
+a { color: var(--cyan); }
+a:visited { color: var(--magenta); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
+code { font-family: var(--mono); font-size: .92em; }
+
+/* ---------- the things that move (all of them stop in calm mode) ---------- */
+@keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes slow-blink { 0%, 55% { opacity: 1; } 70%, 100% { opacity: .25; } }
+@keyframes rainbow-cycle { to { filter: hue-rotate(360deg); } }
+@keyframes sparkle-twinkle { 0%, 100% { opacity: .15; transform: scale(.6); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes gif-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes barber { to { background-position: 36px 0; } }
+
+.marquee { overflow: hidden; border-block: 3px ridge var(--magenta); background: #000; color: var(--yellow);
+  font: bold 1rem/1 var(--mono); padding: 9px 0; white-space: nowrap; }
+.marquee-track { display: inline-flex; animation: marquee-scroll 38s linear infinite; }
+.marquee:hover .marquee-track, .marquee:focus-within .marquee-track { animation-play-state: paused; }
+.marquee span { padding-right: 3rem; }
+
+/* ---------- masthead ---------- */
+.mast { max-width: 1180px; margin: 0 auto; padding: 18px 12px 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 22px; text-align: center; }
+.mast h1 { margin: 0; flex: 1 1 320px; max-width: 640px; }
+.logo { width: 100%; height: auto; display: block; }
+.pigeon { width: clamp(84px, 16vw, 132px); height: auto; flex: none; animation: gif-bob 1.6s ease-in-out infinite; image-rendering: pixelated; }
+.tagline { flex-basis: 100%; margin: 0; color: var(--cyan); text-shadow: 0 0 6px var(--cyan); font-size: clamp(1rem, 2.6vw, 1.25rem); }
+.tagline b { color: var(--yellow); text-shadow: 0 0 6px var(--yellow); }
+.spark { display: inline-block; color: var(--yellow); animation: sparkle-twinkle 1.8s ease-in-out infinite; }
+.spark.b { animation-delay: .6s; color: var(--magenta); }
+.spark.c { animation-delay: 1.1s; color: var(--cyan); }
+
+.navbar { max-width: 1180px; margin: 6px auto 0; padding: 0 12px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.rule { height: 8px; max-width: 1180px; margin: 16px auto; border: 0;
+  background: linear-gradient(90deg, #f00, #ff7f00, #ff0, #0f0, #0ff, #00f, #8b00ff, #f0f, #f00); animation: rainbow-cycle 12s linear infinite; }
+
+/* ---------- grey windows and their furniture ---------- */
+.win { background: var(--chrome); color: #000; border: 2px solid; border-color: #fff #000 #000 #fff;
+  box-shadow: inset -1px -1px 0 var(--chrome-dark), inset 1px 1px 0 #dfdfdf, 5px 5px 0 rgba(0, 0, 0, .6); }
+.win-title { display: flex; align-items: center; gap: 8px; margin: 2px; padding: 4px 4px 4px 8px; color: #fff;
+  background: linear-gradient(90deg, var(--navy), #1084d0); font: bold .92rem/1.3 var(--ui); }
+.win-title h2, .win-title h3 { margin: 0; font: inherit; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.win-title .knobs { display: flex; gap: 2px; flex: none; }
+.win-title .knobs i { display: block; width: 18px; height: 16px; background: var(--chrome); border: 1px solid; border-color: #fff #000 #000 #fff;
+  color: #000; font: bold 10px/14px var(--ui); text-align: center; font-style: normal; }
+.win-body { padding: 14px 16px 16px; }
+.win.hot .win-title { background: linear-gradient(90deg, #800080, var(--pink)); }
+.win.go .win-title { background: linear-gradient(90deg, #006400, #00a651); }
+.win.bad .win-title { background: linear-gradient(90deg, #7a0000, var(--red)); }
+.inset { background: #fff; border: 2px solid; border-color: var(--chrome-dark) #fff #fff var(--chrome-dark); box-shadow: inset 1px 1px 0 #000; }
+
+.btn { font: 1rem/1.2 var(--ui); color: #000; background: var(--chrome); min-height: 44px; padding: 8px 16px; cursor: pointer;
+  border: 2px solid; border-color: #fff #000 #000 #fff; box-shadow: inset -1px -1px 0 var(--chrome-dark), inset 1px 1px 0 #dfdfdf;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; text-align: center; }
+a.btn, a.btn:visited { color: #000; }
+.btn:active:not(:disabled) { border-color: #000 #fff #fff #000; box-shadow: inset 1px 1px 0 var(--chrome-dark); padding: 9px 15px 7px 17px; }
+.btn:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, .linkish:focus-visible { outline: 2px dotted #000; outline-offset: -5px; }
+.navbar .btn:focus-visible { outline-color: #000; }
+.btn:disabled { color: var(--chrome-dark); text-shadow: 1px 1px 0 #fff; cursor: default; }
+.btn.primary { font-weight: bold; background: var(--yellow); outline: 1px solid #000; }
+.btn.primary:disabled { background: var(--chrome); }
+.btn.danger { color: #900; font-weight: bold; }
+.btn.small { min-height: 44px; padding: 6px 12px; font-size: .92rem; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: #00c; text-decoration: underline; cursor: pointer; text-align: left; }
+.linkish:hover { color: #c0c; }
+
+.new-tag { display: inline-block; font: bold .72rem/1 var(--ui); letter-spacing: .5px; color: #fff; background: #f00; padding: 3px 6px;
+  border: 1px solid var(--yellow); transform: rotate(-4deg); animation: slow-blink 1.3s steps(1, end) infinite; }
+
+/* ---------- page frame ---------- */
+.page { max-width: 1180px; margin: 0 auto; padding: 0 12px 28px; display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 18px; align-items: start; }
+.main, .side, #lists { min-width: 0; display: grid; gap: 18px; align-content: start; }
+.main .rule { margin: 0; width: 100%; }
+@media (max-width: 900px) { .page { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- the verdict: a lit sign, then plain words ---------- */
+.sign { margin: 0 0 12px; padding: 12px 14px; background: #000; border: 3px ridge #888; color: var(--lime);
+  font: bold clamp(1.15rem, 3.4vw, 1.7rem)/1.25 var(--mono); text-shadow: 0 0 8px currentColor; overflow-wrap: anywhere; }
+.sign.changed { color: var(--yellow); } .sign.first { color: var(--cyan); } .sign.trouble { color: #ff6b9d; }
+.eyebrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font: .88rem var(--ui); color: #333; }
+.lede { margin: 0 0 12px; font-size: 1.05rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0 4px; }
+.note { margin: 12px 0; padding: 10px 12px; border: 2px dashed #000; background: #ffffcc; font-size: .96rem; overflow-wrap: anywhere; }
+.note.bad { background: #ffd9d9; border-color: #900; } .note.cool { background: #d9f4ff; border-color: #005a8c; }
+.note ul { margin: 6px 0 0; padding-left: 20px; } .note li { margin: 4px 0; } .note .btn { margin-left: 8px; }
+.chips { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.foot-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px); gap: 14px; margin-top: 16px; padding-top: 14px; border-top: 2px groove #fff; }
+@media (max-width: 640px) { .foot-row { grid-template-columns: minmax(0, 1fr); } }
+details.help summary { cursor: pointer; font-weight: bold; padding: 10px 0; }
+details.help p { margin: 6px 0; font-size: .96rem; }
+.mode .label { font: bold .9rem var(--ui); margin-bottom: 6px; }
+.seg { display: flex; gap: 0; }
+.seg label { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 6px 10px; cursor: pointer; font: 1rem var(--ui);
+  background: var(--chrome); border: 2px solid; border-color: #fff #000 #000 #fff; }
+.seg label:has(input:checked) { border-color: #000 #fff #fff #000; background: #fff; font-weight: bold; }
+.seg label:has(input:focus-visible) { outline: 2px dotted #000; outline-offset: -5px; }
+.hint { margin: 6px 0 0; font-size: .9rem; color: #222; }
+.field { display: block; margin: 12px 0; }
+.field > span { display: block; font: bold .92rem var(--ui); margin-bottom: 4px; }
+.field small { display: block; margin-top: 4px; color: #333; font-size: .88rem; }
+input[type=text], input[type=url], select { width: 100%; min-height: 44px; padding: 8px 10px; font: 1rem var(--mono); color: #000; background: #fff;
+  border: 2px solid; border-color: var(--chrome-dark) #fff #fff var(--chrome-dark); box-shadow: inset 1px 1px 0 #000; border-radius: 0; }
+select { font-family: var(--ui); }
+.inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.inline-form .field { flex: 1 1 260px; margin: 0; }
+
+/* ---------- the rows ---------- */
+.rows { list-style: none; margin: 0; padding: 0; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; padding: 12px 14px; border-bottom: 1px dotted #555; align-items: center; }
+.row:last-child { border-bottom: 0; }
+.row:nth-child(even) { background: #f3f3ff; }
+@media (max-width: 640px) { .row { grid-template-columns: minmax(0, 1fr); } }
+.row-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.row-title h3 { margin: 0; font: bold 1.08rem/1.3 var(--comic); overflow-wrap: anywhere; }
+.row-title h3 .linkish { font-weight: bold; min-height: 28px; }
+.row-meta, .row-what, .row-warn { font-size: .92rem; margin-top: 3px; overflow-wrap: anywhere; }
+.row-meta { color: #444; } .row-warn { color: #900; } .from { color: #444; }
+.row-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.stamp { display: inline-block; font: bold .74rem/1 var(--ui); letter-spacing: .6px; text-transform: uppercase; padding: 4px 7px; border: 2px solid #000; color: #000; transform: rotate(-2deg); white-space: nowrap; }
+.stamp.same { background: var(--lime); } .stamp.changed { background: var(--magenta); } .stamp.new { background: var(--cyan); }
+.stamp.untracked { background: var(--yellow); } .stamp.error { background: var(--red); color: #fff; } .stamp.live { background: var(--orange); transform: rotate(2deg); }
+.section-note { margin: 0 0 10px; font-size: .95rem; }
+
+/* ---------- a run in progress ---------- */
+.bar { height: 26px; padding: 3px; }
+.bar i { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--navy) 0 14px, transparent 14px 18px); transition: width .3s; }
+.bar.busy i { width: 100%; background: repeating-linear-gradient(110deg, var(--navy) 0 12px, #1084d0 12px 24px, #fff 24px 36px); background-size: 36px 100%; animation: barber .7s linear infinite; }
+.bar-note { font: .88rem var(--ui); margin: 4px 0 0; }
+.steps { list-style: none; margin: 12px 0 0; padding: 0; font-size: .96rem; }
+.steps li { padding: 2px 0 2px 22px; position: relative; overflow-wrap: anywhere; }
+.steps li::before { content: "·"; position: absolute; left: 6px; font-weight: bold; }
+.steps li.ok::before { content: "✔"; left: 2px; color: #060; } .steps li.warn::before { content: "!"; color: #900; } .steps li.error { color: #900; font-weight: bold; }
+.steps li.error::before { content: "✖"; left: 2px; }
+details.log { margin-top: 12px; } details.log summary { cursor: pointer; padding: 10px 0; font: .92rem var(--ui); }
+.loglines { margin: 0; max-height: 260px; overflow: auto; padding: 10px; background: #000; color: var(--lime); font: .84rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.loglines .warn { color: var(--yellow); } .loglines .error { color: #ff6b9d; } .loglines .signin { color: var(--cyan); }
+.signin-call { margin: 12px 0 0; padding: 12px; background: var(--yellow); border: 3px dashed #000; }
+.signin-call strong { display: block; font-size: 1.1rem; }
+
+/* ---------- the side column ---------- */
+.side .win-body { padding: 12px; font-size: .95rem; }
+.side p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.side .stack { display: grid; gap: 8px; }
+.side .btn { width: 100%; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--chrome-dark); border: 1px solid #000; margin-right: 6px; }
+.dot.on { background: var(--lime); box-shadow: 0 0 6px var(--lime); }
+.counter { display: flex; justify-content: center; gap: 3px; padding: 8px; background: #000; border: 3px ridge #888; margin: 4px 0 6px; }
+.counter svg { height: 34px; width: auto; display: block; }
+.badge-uc { display: flex; align-items: center; gap: 10px; padding: 8px; color: #000; font: bold .9rem/1.25 var(--ui);
+  background: repeating-linear-gradient(45deg, var(--yellow) 0 14px, #000 14px 28px); border: 2px solid #000; }
+.badge-uc span { background: var(--yellow); padding: 6px 8px; border: 2px solid #000; flex: 1; text-align: center; }
+.badge-uc.open { background: repeating-linear-gradient(45deg, var(--lime) 0 14px, #063 14px 28px); }
+.badge-uc.open span { background: var(--lime); }
+.tip { min-height: 4.5em; }
+
+/* ---------- the bottom of the page ---------- */
+.bottom { max-width: 1180px; margin: 0 auto; padding: 0 12px 34px; text-align: center; font-size: .92rem; color: var(--cyan); }
+.webring { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; margin: 0 0 12px; padding: 10px; border: 3px ridge var(--cyan); background: #000; color: var(--yellow); font: bold 1rem var(--mono); }
+.webring a, .webring button { color: var(--cyan); background: none; border: 0; font: inherit; text-decoration: underline; cursor: pointer; min-height: 44px; padding: 0 8px; display: inline-flex; align-items: center; }
+.webring a:visited { color: var(--magenta); }
+.webring :focus-visible { outline: 2px dotted var(--yellow); }
+.buttons88 { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 12px 0; }
+.b88 { width: 132px; padding: 6px 4px; font: bold .68rem/1.2 var(--ui); text-transform: uppercase; border: 2px outset #999; color: #fff; background: #000; }
+.b88.a { background: linear-gradient(180deg, #004, #00a); color: var(--yellow); } .b88.b { background: #060; color: #fff; } .b88.c { background: var(--magenta); color: #000; }
+
+/* ---------- dialogs are windows too ---------- */
+dialog { padding: 0; border: 0; background: none; color: #000; width: min(860px, calc(100vw - 20px)); max-height: calc(100vh - 20px); }
+dialog.narrow { width: min(560px, calc(100vw - 20px)); }
+dialog::backdrop { background: repeating-conic-gradient(rgba(0, 0, 40, .82) 0 25%, rgba(0, 0, 0, .6) 0 50%) 0 0 / 4px 4px; }
+.dlg { display: flex; flex-direction: column; max-height: calc(100vh - 20px); }
+.dlg .win-body { overflow: auto; }
+.dlg-x { flex: none; width: 34px; height: 30px; font: bold 16px/1 var(--ui); background: var(--chrome); color: #000; cursor: pointer; border: 2px solid; border-color: #fff #000 #000 #fff; }
+.dlg-x:focus-visible { outline: 2px dotted #fff; outline-offset: 2px; }
+.dlg-sub { margin: 0 0 10px; font-size: .95rem; }
+.dlg-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 10px 16px 14px; border-top: 2px groove #fff; }
+.dlg-error { color: #900; font-weight: bold; margin: 10px 0 0; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; cursor: pointer; min-height: 44px; }
+.choice input { width: 20px; height: 20px; margin-top: 3px; flex: none; }
+.choice b { display: block; } .choice span { font-size: .93rem; }
+fieldset { border: 2px groove #fff; margin: 14px 0 0; padding: 6px 12px 10px; } legend { font: bold .92rem var(--ui); padding: 0 6px; }
+.sendlist { margin: 6px 0; padding-left: 20px; }
+
+.part { margin: 0 0 14px; }
+.part-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; background: #000080; color: #fff; font-family: var(--ui); }
+.part-head h3 { margin: 0; font-size: 1rem; } .part-head .from { color: #cfe8ff; font-size: .86rem; flex: 1; min-width: 120px; }
+.part-body { padding: 10px 12px; font-size: .96rem; }
+.part-body > :first-child { margin-top: 0; } .part-body > :last-child { margin-bottom: 0; }
+.part-body:empty { display: none; }
+table.fields { border-collapse: collapse; width: 100%; margin: 0 0 8px; }
+table.fields th, table.fields td { text-align: left; vertical-align: top; padding: 4px 8px; border: 1px solid #999; overflow-wrap: anywhere; }
+table.fields th { width: 34%; background: #e8e8e8; font: bold .9rem var(--ui); }
+.was { text-decoration: line-through; color: #900; } .arrow { margin: 0 8px; }
+.diff { font: .88rem/1.5 var(--mono); border: 1px solid #999; }
+.dl { display: grid; grid-template-columns: 22px minmax(0, 1fr); padding: 1px 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dl.add { background: #d8ffd0; } .dl.del { background: #ffd9d9; } .dl.edit { background: #fff8c4; } .dl.gap { color: #777; background: #eee; }
+.dl ins { background: #7dff6a; text-decoration: none; } .dl del { background: #ff9d9d; }
+.filelist, .plainlist { margin: 0; padding-left: 20px; } .plainlist.none { list-style: none; padding-left: 0; }
+.plainlist li.ind1 { margin-left: 18px; } .plainlist li.ind2 { margin-left: 36px; } .plainlist li.gone { text-decoration: line-through; color: #777; }
+iframe.preview { width: 100%; height: 420px; border: 2px inset #999; background: #fff; margin-top: 10px; }
+details.inside summary { cursor: pointer; padding: 8px 0; font: .92rem var(--ui); }
+.loading { font-style: italic; }
+
+/* ---------- importing ---------- */
+.drop { display: block; padding: 22px 14px; text-align: center; border: 3px dashed #000; background: #ffffcc; cursor: pointer; }
+.drop.over { background: var(--lime); }
+.drop input { display: block; margin: 10px auto 0; max-width: 100%; font: 1rem var(--ui); }
+.counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 10px 0; }
+.counts div { padding: 8px; text-align: center; background: #000; color: var(--lime); font: bold 1.5rem/1.1 var(--mono); border: 3px ridge #888; }
+.counts small { display: block; font: .78rem var(--ui); color: var(--cyan); margin-top: 4px; text-transform: uppercase; }
+ol.howto { margin: 6px 0 12px; padding-left: 22px; } ol.howto li { margin: 4px 0; }
+
+/* ---------- the curtain, when the program has gone ---------- */
+.veil { position: fixed; inset: 0; z-index: 99; display: grid; place-items: center; padding: 20px; background: #000; color: var(--orange); text-align: center; font: bold clamp(1.2rem, 4vw, 2rem)/1.4 var(--mono); }
+.veil p { color: var(--chrome); font: 1rem var(--comic); max-width: 34em; }
+
+/* ---------- calm mode, and people who asked their computer for less motion ---------- */
+html[data-calm] *, html[data-calm] *::before { animation: none !important; transition: none !important; }
+html[data-calm] .marquee { white-space: normal; text-align: center; padding: 9px 12px; }
+html[data-calm] .marquee-track { display: block; } html[data-calm] .marquee-track span + span { display: none; } html[data-calm] .marquee span { padding: 0; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation: none !important; transition: none !important; }
+  .marquee { white-space: normal; text-align: center; padding: 9px 12px; }
+  .marquee-track { display: block; } .marquee-track span + span { display: none; } .marquee span { padding: 0; }
+}
+</style>
+</head>
+<body>
+
+<div class="marquee" aria-hidden="true"><div class="marquee-track" id="marquee"><span>~*~ WeLcOmE tO CoUrSe CoUrIeR ~*~</span><span>~*~ WeLcOmE tO CoUrSe CoUrIeR ~*~</span></div></div>
+
+<header class="mast">
+  <svg class="pigeon" id="pigeon" role="img" aria-label="A pixel pigeon with a letter in its beak"></svg>
+  <h1><span class="vh">Course Courier</span><svg class="logo" id="logo" aria-hidden="true"></svg></h1>
+  <p class="tagline"><span class="spark" aria-hidden="true">✦</span> Your course files, <b>flown to Canvas</b> by carrier pigeon <span class="spark b" aria-hidden="true">✦</span> <span id="course-title"></span> <span class="spark c" aria-hidden="true">✦</span></p>
+</header>
+
+<nav class="navbar" aria-label="Course Courier">
+  <a class="btn" href="/guide" target="_blank" rel="noopener">The Guide</a>
+  <button class="btn" type="button" id="nav-import">Import from Canvas <span class="new-tag" aria-hidden="true">NEW!</span></button>
+  <button class="btn" type="button" id="nav-new">Start a new course</button>
+  <button class="btn" type="button" id="nav-open">Open a course folder</button>
+  <button class="btn" type="button" id="calm" aria-pressed="false">Calm mode: off</button>
+</nav>
+<hr class="rule">
+
+<div class="page">
+  <main class="main" id="content">
+    <p class="vh" role="status" aria-live="polite" id="say"></p>
+    <section class="win go" id="run" aria-labelledby="run-h" hidden></section>
+    <section class="win" id="verdict" aria-labelledby="verdict-h">
+      <div class="win-title"><h2 id="verdict-h">The sorting office</h2></div>
+      <div class="win-body"><p class="sign">Reading your course files…</p></div>
+    </section>
+    <div id="lists"></div>
+  </main>
+
+  <aside class="side" id="side" aria-label="Your course and Canvas"></aside>
+</div>
+
+<hr class="rule">
+<footer class="bottom">
+  <div class="webring" role="navigation" aria-label="More">
+    <span aria-hidden="true">[</span>
+    <a href="/guide" target="_blank" rel="noopener">&lt;&lt; The Guide</a><span aria-hidden="true">|</span>
+    <a href="/format" target="_blank" rel="noopener">Every setting, explained</a><span aria-hidden="true">|</span>
+    <button type="button" id="quit">Shut down &gt;&gt;</button>
+    <span aria-hidden="true">]</span>
+  </div>
+  <p>This page lives on this computer only. It reads the course folder, and keeps its notes on what it has sent in that folder's <code>.courier</code> drawer. Changes made by hand in Canvas are not seen here.</p>
+  <div class="buttons88" aria-hidden="true">
+    <div class="b88 a">Best viewed with a cup of tea</div>
+    <div class="b88 b">100% pigeon powered</div>
+    <div class="b88 c">Made with Notepad</div>
+  </div>
+</footer>
+
+<dialog id="detail" aria-labelledby="detail-h"></dialog>
+<dialog id="confirm" class="narrow" aria-labelledby="confirm-h"></dialog>
+<dialog id="wizard" aria-labelledby="wizard-h"></dialog>
+
+<script nonce="__NONCE__">
+'use strict';
+/* The launch key arrives in the address. Keep it for this tab and take it
+   out of the address bar. */
+const KEY = (() => {
+  const url = new URL(location.href);
+  let k = url.searchParams.get('k');
+  try {
+    if (k) {
+      sessionStorage.setItem('course-courier-k', k);
+      url.searchParams.delete('k');
+      history.replaceState(null, '', url.pathname + url.search);
+    } else {
+      k = sessionStorage.getItem('course-courier-k');
+    }
+  } catch (e) { /* private mode: the address keeps it */ }
+  return k || '';
+})();
+
+const $ = (id) => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
+
+/* h('p', {class: 'x'}, 'words', child…) builds an element. Everything on
+   the page is made this way, so nothing from a file is ever read as HTML. */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const say = (text) => { $('say').textContent = ''; setTimeout(() => { $('say').textContent = text; }, 50); };
+
+/* ---------- pictures made of dots ---------- */
+/* Each letter is a 5-by-7 grid; '#' is a lit dot. */
+const DOTS = {
+  C: '.###.#...##....#....#....#...#.###.', O: '.###.#...##...##...##...##...#.###.',
+  U: '#...##...##...##...##...##...#.###.', R: '####.#...##...#####.#.#..#..#.#...#',
+  S: '.#####....#.....###.....#....#####.', E: '######....#....####.#....#....#####',
+  I: '#####..#....#....#....#....#..#####',
+  0: '.###.#...##..###.#.###..##...#.###.', 1: '..#...##....#....#....#....#...###.',
+  2: '.###.#...#....#...#...#...#...#####', 3: '#####...#...#.....#.....##...#.###.',
+  4: '...#...##..#.#.#..#.#####...#....#.', 5: '######....####.....#....##...#.###.',
+  6: '..##..#...#....####.#...##...#.###.', 7: '#####....#...#...#...#....#....#...',
+  8: '.###.#...##...#.###.#...##...#.###.', 9: '.###.#...##...#.####....#...#..##..',
+};
+function dots(svg, text, paint, shadow) {
+  /* Draw `text` into `svg`. paint(column, row, of) gives a dot's colour. */
+  const wide = text.length * 6 - 1;
+  svg.setAttribute('viewBox', `0 0 ${wide + (shadow ? 1 : 0)} ${7 + (shadow ? 1 : 0)}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  const layer = (dx, dy, fill, cls) => {
+    const g = document.createElementNS(SVG, 'g');
+    if (cls) g.setAttribute('class', cls);
+    [...text].forEach((ch, n) => {
+      const grid = DOTS[ch];
+      if (!grid) return;
+      for (let i = 0; i < 35; i++) {
+        if (grid[i] !== '#') continue;
+        const r = document.createElementNS(SVG, 'rect');
+        const x = n * 6 + (i % 5), y = Math.floor(i / 5);
+        r.setAttribute('x', x + dx); r.setAttribute('y', y + dy);
+        r.setAttribute('width', 1.02); r.setAttribute('height', 1.02);
+        r.setAttribute('fill', fill || paint(x, y, wide));
+        g.append(r);
+      }
+    });
+    svg.append(g);
+  };
+  svg.replaceChildren();
+  if (shadow) layer(.6, .6, shadow);
+  layer(0, 0, null, shadow ? 'rainbow' : null);
+}
+dots($('logo'), 'COURSE COURIER', (x, y, of) => `hsl(${Math.round(300 * x / of)}, 100%, ${58 - y * 2}%)`, '#5b0a8c');
+
+/* The pigeon, one character per dot. */
+const BIRD = [
+  '..........kkkk........',
+  '.........kggggk.......',
+  '........kggggggk......',
+  '........kggwkgggoo....',
+  '........kggggggkooeeee',
+  '.......kpppppggk..eEEe',
+  '.....kkgpppppgk...eeee',
+  '...kkgggggggggk.......',
+  '..kgglllllllgggk......',
+  '.kggllllllllllgk......',
+  'kgglllllllllggk.......',
+  '.kkgglllllgggk........',
+  '...kkgggggggk.........',
+  '.....kkkkkkk..........',
+  '.......r..r...........',
+  '......rr.rr...........',
+];
+const INK = { k: '#1b1b3a', g: '#b9c2d8', w: '#ffffff', o: '#ff9a1f', p: '#7d4bd1', l: '#8f9ab8', e: '#ffffff', E: '#ff1493', r: '#ff5b5b' };
+(() => {
+  const svg = $('pigeon');
+  svg.setAttribute('viewBox', `0 0 ${BIRD[0].length} ${BIRD.length}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  BIRD.forEach((line, y) => [...line].forEach((ch, x) => {
+    if (!INK[ch]) return;
+    const r = document.createElementNS(SVG, 'rect');
+    r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', 1.02); r.setAttribute('height', 1.02);
+    r.setAttribute('fill', INK[ch]);
+    svg.append(r);
+  }));
+})();
+
+/* ---------- talking to the program ---------- */
+let gone = false;
+async function api(path, body) {
+  const opt = { headers: { 'X-Session': KEY } };
+  if (body !== undefined) {
+    opt.method = 'POST';
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(body);
+  }
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (e) { veil('Course Courier has stopped', 'The program behind this page is no longer running. Start it again (double-click start.bat or start.command) and a new page will open.'); throw e; }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 403) veil('This page is out of date', data.error || 'Start Course Courier again.');
+    const err = new Error(data.error || `The request failed (${r.status}).`);
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+function veil(title, text) {
+  if (gone) return;
+  gone = true;
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  document.body.append(h('div', { class: 'veil', role: 'alert' }, h('div', null, h('div', null, title), h('p', null, text))));
+}
+
+/* ---------- what the page knows ---------- */
+let S = null;            // the last answer from /api/status
+let mode = null;         // Draft (false) / Published (true) picked here; null: as last time
+let job = null;          // the piece of work on show
+let jobLines = [];
+let polling = false;
+let lastScan = 0;
+let lastRequest = null;  // to offer "Try again"
+let dismissed = null;    // a finished job the person has put away
+let adviceAtEnd = null;  // what needed sending when the job on show finished
+let scanError = null;    // why the last look at the files failed, if it did
+let tipAt = Math.floor(Math.random() * 1000);
+
+const unit = (id) => S.units.find((u) => u.id === id);
+const pub = () => (mode !== null ? mode : (typeof S?.publish === 'boolean' ? S.publish : null));
+const running = () => job && job.state === 'running';
+const ready = () => S && S.stage === 'ready';
+
+function day(iso) {
+  if (!iso) return '';
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function sentWhen(iso) {
+  const t = new Date(iso);
+  if (isNaN(t)) return '';
+  const now = new Date();
+  const time = t.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `yesterday at ${time}`;
+  return t.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: t.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function listNames(ids, max = 3) {
+  const names = ids.map((id) => unit(id).title);
+  if (names.length <= max) {
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+  return `${names.slice(0, max - 1).join(', ')} and ${names.length - max + 1} more`;
+}
+const STATUS = { same: 'Up to date', changed: 'Changed', new: 'Not in Canvas yet', untracked: 'No record yet', error: "Can't be read" };
+const kindWord = (u) => ({ module: 'this module', loose: 'these', syllabus: 'the syllabus', settings: 'the course settings' })[u.kind] || 'this';
+const size = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
+
+/* A grey window: win('Title', 'hot', kids…) */
+function win(title, cls, ...kids) {
+  return [h('div', { class: 'win-title' }, title, h('span', { class: 'knobs', 'aria-hidden': 'true' }, h('i', null, '_'), h('i', null, '□'), h('i', null, '×'))),
+    h('div', { class: 'win-body' }, kids)];
+}
+
+/* ---------- loading ---------- */
+async function refresh(quiet) {
+  const q = mode === null ? '' : `?publish=${mode ? 1 : 0}`;
+  let data;
+  try { data = await api('/api/status' + q); }
+  catch (e) {
+    if (gone) return;
+    scanError = e.message || 'The check did not finish.';
+    if (S) render();
+    else {
+      $('verdict').replaceChildren(...win(h('h2', { id: 'verdict-h' }, 'The sorting office'), '',
+        h('p', { class: 'sign trouble' }, 'Your course files could not be checked.'),
+        h('p', { class: 'lede' }, scanError),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => refresh() }, 'Check again'))));
+    }
+    say('Your course files could not be checked.');
+    return;
+  }
+  scanError = null;
+  if (S && S.current !== data.current) { mode = null; }
+  S = data;
+  lastScan = Date.now();
+  if (S.job && S.job.id !== dismissed && (!job || job.id !== S.job.id)) { job = S.job; jobLines = []; if (!polling) pollJob(); }
+  const needs = JSON.stringify(S.advice ? [S.advice.ids, S.advice.held] : null);
+  if (job && job.state === 'done' && adviceAtEnd !== null && needs !== adviceAtEnd) dismiss();   // the files have moved on
+  render();
+  if (!quiet) say(document.querySelector('#verdict .sign')?.textContent || '');
+}
+
+function render() {
+  const title = S.course ? S.course.title : '';
+  $('course-title').textContent = title ? `Now sorting: ${title}` : '';
+  document.title = title ? `Course Courier: ${title}` : 'Course Courier';
+  renderVerdict();
+  renderLists();
+  renderSide();
+  renderRun();
+  const sign = document.querySelector('#verdict .sign')?.textContent || 'WeLcOmE tO CoUrSe CoUrIeR';
+  const text = `~*~ ${sign} ~*~ Edit a file, press a button, watch it fly ~*~ This tool never deletes anything in Canvas ~*~ Parcels delivered so far: ${S.deliveries} ~*~`;
+  if ($('marquee').dataset.text !== text) {
+    $('marquee').dataset.text = text;
+    $('marquee').replaceChildren(h('span', null, text), h('span', null, text));
+  }
+}
+
+/* ---------- the side column: which course, which Canvas ---------- */
+const TIPS = [
+  'Edit any file in the course folder, come back here, and the page has already noticed.',
+  'A line that starts with # in a .yml file is a note to yourself. Canvas never sees it.',
+  'Anything between <!-- and --> in a Markdown file stays on your computer.',
+  'Draft never hides anything: new things arrive unpublished, and what students can see stays seen.',
+  'A module that is already open to students is never touched unless you press “Update anyway…”.',
+  'Nothing is ever deleted from Canvas by this tool. Take a line out of a module and only the line goes.',
+  'Link to another page of your course with an ordinary Markdown link to its file. The tool swaps in the Canvas address.',
+  'Put a picture in the files folder and write ![what it shows](../../files/picture.png). It is uploaded for you.',
+  'Not sure what a setting does? “Every setting, explained” at the bottom of the page has all of them.',
+  '“Look inside” shows each page the way Canvas will show it, before anything is sent.',
+];
+function renderSide() {
+  const kids = [];
+  const busy = running();
+
+  /* which course folder is open */
+  const pick = h('select', { 'aria-label': 'The course folder that is open', disabled: busy,
+    onchange: (e) => switchCourse(e.target.value) },
+  S.courses.map((c) => h('option', { value: c.path, selected: c.path === S.current }, c.sample ? `${c.title} (the sample)` : c.title)));
+  kids.push(h('section', { class: 'win' }, win(h('h2', null, 'Now sorting'), '',
+    S.courses.length ? pick : h('p', null, 'No course folders yet.'),
+    S.course ? h('p', { style: 'margin-top: 8px' }, 'Folder: ', h('code', null, S.course.folder)) : null,
+    S.course && S.course.sample ? h('p', null, 'This is the practice course. Poke at it all you like!') : null)));
+
+  /* which Canvas course it goes to */
+  if (S.course) {
+    const c = S.course;
+    const body = [];
+    if (c.canvas) {
+      body.push(h('p', null, h('span', { class: 'dot' + (S.session ? ' on' : ''), 'aria-hidden': 'true' }),
+        S.session ? ['Signed in to ', h('b', null, c.canvas), ' as ', h('b', null, S.session), '.'] : ['Not signed in to ', h('b', null, c.canvas), '.']),
+      c.name ? h('p', null, 'Canvas course: ', h('b', null, c.name), c.code ? ` (${c.code})` : '') : null,
+      h('div', { class: 'stack' },
+        S.session ? h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: signOut }, 'Sign out')
+          : h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: signIn }, 'Sign in to Canvas'),
+        h('a', { class: 'btn small', href: `${c.url}/modules`, target: '_blank', rel: 'noopener noreferrer' }, 'Open it in Canvas ↗'),
+        h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: askConnect }, 'Send somewhere else…')));
+    } else {
+      body.push(h('p', null, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'Not connected to a Canvas course yet.'),
+        h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: askConnect }, 'Connect to Canvas…'));
+    }
+    kids.push(h('section', { class: 'win' }, win(h('h2', null, 'Canvas'), '', body)));
+  }
+
+  /* the hit counter: a real number (parts this copy has sent to Canvas) */
+  const counter = h('div', { class: 'counter', role: 'img', 'aria-label': `${S.deliveries} parcels delivered` });
+  for (const ch of String(Math.min(S.deliveries, 999999)).padStart(6, '0')) {
+    const svg = document.createElementNS(SVG, 'svg');
+    dots(svg, ch, () => '#39ff14');
+    counter.append(svg);
+  }
+  const live = S.course && (S.last_publish === true);
+  kids.push(h('section', { class: 'win' }, win(h('h2', null, 'Parcels delivered'), '', counter,
+    h('p', { style: 'text-align: center; font-size: .88rem' }, 'Parts of a course flown to Canvas from this computer.'),
+    S.course && S.stage === 'ready' ? h('div', { class: 'badge-uc' + (live ? ' open' : '') },
+      h('span', null, live ? 'OPEN FOR BUSINESS: last sent as Published' : 'UNDER CONSTRUCTION: still in Draft')) : null)));
+
+  const tip = h('p', { class: 'tip' }, TIPS[tipAt % TIPS.length]);
+  kids.push(h('section', { class: 'win hot' }, win(h('h2', null, 'Tip of the day'), '', tip,
+    h('button', { class: 'btn small', type: 'button', onclick: () => { tipAt += 1; tip.textContent = TIPS[tipAt % TIPS.length]; } }, 'Next tip'))));
+  $('side').replaceChildren(...kids);
+}
+
+async function switchCourse(path) {
+  try { await api('/api/course', { path }); dismiss(); mode = null; await refresh(); }
+  catch (e) { alertRun(e.message); refresh(true); }
+}
+
+/* ---------- the verdict ---------- */
+function connectForm(onDone) {
+  /* The one box to fill in: the address of the Canvas course. */
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const input = h('input', { type: 'url', id: 'canvas-link', placeholder: 'https://yourschool.instructure.com/courses/12345', autocomplete: 'off', spellcheck: 'false' });
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Connect');
+  const form = h('form', { class: 'inline-form', onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    try { await api('/api/connect', { link: input.value }); if (onDone) onDone(); await refresh(); }
+    catch (err) { error.textContent = err.message; error.hidden = false; go.disabled = false; }
+  } },
+  h('label', { class: 'field' }, h('span', null, 'The address of your course in Canvas'), input,
+    h('small', null, 'Open the course in Canvas and copy what is in the address bar.')), go);
+  return h('div', null, form, error);
+}
+
+function renderVerdict() {
+  const box = $('verdict');
+  const busy = running();
+  const kids = [];
+  const sign = (cls, text) => h('p', { class: `sign ${cls}` }, text);
+  const paint = (cls) => { box.className = `win ${cls}`; box.replaceChildren(...win(h('h2', { id: 'verdict-h' }, 'The sorting office'), '', kids)); };
+  kids.push(h('div', { class: 'eyebrow' },
+    h('span', null, `Looked at your files ${sentWhen(new Date(lastScan).toISOString())}`),
+    h('button', { class: 'btn small', type: 'button', onclick: () => refresh() }, 'Look again')));
+  if (scanError) {
+    kids.push(h('div', { class: 'note bad', role: 'alert' }, h('b', null, 'The last look did not finish. '),
+      `${scanError} What is shown here is from ${sentWhen(new Date(lastScan).toISOString())}, and may be out of date.`));
+  }
+
+  if (S.stage === 'no-course') {
+    kids.push(sign('first', 'No course folder yet!'),
+      h('p', { class: 'lede' }, 'Bring a course over from Canvas, or start a fresh one from the sample.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: openImport }, 'Import from Canvas'),
+        h('button', { class: 'btn', type: 'button', onclick: askNew }, 'Start a new course')));
+    return paint('');
+  }
+  if (S.stage === 'broken') {
+    kids.push(sign('trouble', 'This course folder can’t be read.'),
+      h('p', { class: 'lede' }, S.problem),
+      h('p', null, 'Fix ', h('code', null, 'course.yml'), ' in ', h('code', null, S.course.folder), ', then look again. Or pick another course on the right.'));
+    return paint('bad');
+  }
+
+  const a = S.advice;
+  const go = a.ids, held = a.held;
+  const total = S.units.length;
+  let cls = 'changed', title, lede, primary = null, secondary = null;
+  const all = () => askRun({ all: true });
+
+  if (S.stage === 'not-connected') {
+    cls = 'first';
+    title = 'Where should this course go?';
+    lede = S.course.sample
+      ? 'This is the sample course. To watch it fly, connect it to an empty practice course in Canvas (a “sandbox”). Never point the sample at a course with students in it.'
+      : 'This folder is not connected to a Canvas course yet. Paste the course’s address and you are ready to send.';
+    kids.push(sign(cls, title), h('p', { class: 'lede' }, lede), connectForm());
+    if (S.course.sample) {
+      kids.push(h('div', { class: 'note cool' }, h('b', null, 'Here for your own course? '),
+        'You do not need Canvas to look around: every part below can be opened. When you are ready:',
+        h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: openImport }, 'Import a course from Canvas'),
+          h('button', { class: 'btn', type: 'button', onclick: askNew }, 'Start a new course from this sample'))));
+    }
+  } else if (a.kind === 'none') {
+    const unread = a.errors.length;
+    cls = held.length || unread ? 'changed' : '';
+    title = held.length ? 'Nothing to send, but changes are waiting.'
+      : unread ? `Up to date, apart from ${plural(unread, 'part', 'parts')} that can’t be read.`
+        : 'Canvas is up to date.';
+    lede = held.length
+      ? 'Everything students can’t see yet matches Canvas. The changes below are in parts they can already see, so they wait until you say.'
+      : unread ? `The other ${total - unread} parts of the course match what was last sent. What can’t be read is listed below: fix the file, then look again.`
+        : `All ${total} parts of the course match what was last sent. The pigeon is having a nap.`;
+    secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Send the entire course anyway');
+  } else if (a.kind === 'first') {
+    cls = 'first';
+    const never = S.units.every((u) => u.status === 'new' || u.status === 'error');
+    title = never ? 'Nothing has gone to Canvas yet.' : 'There is no record yet of what Canvas has.';
+    lede = never
+      ? 'Send the entire course to build it in Canvas. After that, this page shows what has changed each time you edit a file.'
+      : 'This page compares your files with a record of what it last sent, and it has not sent anything here yet. Send the entire course once to start that record. Or, if Canvas already matches your files, just start keeping track from here.';
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: all }, 'Send the entire course');
+    if (!never) secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: askAssume }, 'Canvas already matches my files');
+  } else if (a.kind === 'one') {
+    const u = unit(go[0]);
+    title = `Only ${u.title} has changed.`;
+    lede = u.status === 'changed'
+      ? `What differs from Canvas: ${u.changed.map((c) => c.label).join(', ')}. Everything else matches, so there is no need to send the whole course.`
+      : `${u.title} ${u.status === 'new' ? 'has not gone to Canvas yet' : 'has no record yet'}. Everything else matches.`;
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: () => askRun({ ids: go }) }, `Send ${u.title}`);
+    secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Send the entire course');
+  } else if (a.kind === 'some') {
+    title = `${go.length} parts of the course have changed.`;
+    lede = `The other ${total - go.length - held.length - a.errors.length} match Canvas, so sending just these is enough.`;
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: () => askRun({ ids: go }) }, `Send these ${go.length}`);
+    secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Send the entire course');
+  } else {
+    title = 'The whole course needs sending.';
+    lede = 'Every module that students can’t see yet differs from what Canvas has, so this is a job for the entire course.';
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: all }, 'Send the entire course');
+  }
+
+  if (S.stage === 'ready') {
+    kids.push(sign(cls, title), h('p', { class: 'lede' }, lede));
+    if (a.kind === 'some') {
+      kids.push(h('ul', { class: 'chips', 'aria-label': 'What has changed' },
+        go.map((id) => h('li', null, h('button', { class: 'btn small', type: 'button', onclick: () => openDetail(id) }, unit(id).title)))));
+    }
+    if (held.length) {
+      kids.push(h('div', { class: 'note' },
+        h('b', null, `${plural(held.length, 'part that students can already see has', 'parts that students can already see have')} changes waiting.`),
+        ' These are never sent unless you ask, one at a time:',
+        h('ul', null, held.map((id) => h('li', null, unit(id).title,
+          h('button', { class: 'btn small', type: 'button', onclick: () => openDetail(id) }, 'See changes'))))));
+    }
+  }
+  if (a.errors.length) {
+    kids.push(h('div', { class: 'note bad' }, h('b', null, 'Left out until fixed: '),
+      h('ul', null, a.errors.map((id) => h('li', null, unit(id).error)))));
+  }
+  if (S.notes.length) {
+    kids.push(h('div', { class: 'note' }, h('b', null, 'The pigeon noticed: '), h('ul', null, S.notes.map((n) => h('li', null, n)))));
+  }
+  if (S.stage === 'ready') {
+    const acts = h('div', { class: 'actions' });
+    if (primary) acts.append(primary, h('span', { class: 'new-tag' }, 'Suggested!'));
+    if (secondary) acts.append(secondary);
+    kids.push(acts);
+    kids.push(h('div', { class: 'foot-row' },
+      h('details', { class: 'help' },
+        h('summary', null, 'One part, or the entire course?'),
+        h('p', null, 'Each send takes a whole module: its pages, discussions and assignments, their dates and points, the order they are listed in, and any files they use. Send one module when only its files have changed; this page works that out for you from the files themselves.'),
+        h('p', null, 'The entire course sends every module again, plus the syllabus and the course settings, whether or not they changed. Use it to build the course, to publish it, or to put Canvas back in step after edits made there by hand. Modules students can already see are left alone unless you tick the box to include them.')),
+      modeControl()));
+  }
+  paint(cls === 'changed' ? 'hot' : '');
+}
+
+function modeControl() {
+  const p = pub();
+  const radio = (value, label) => h('label', null,
+    h('input', { type: 'radio', name: 'mode', value: String(value), checked: p === value,
+      onchange: () => { mode = value; refresh(true); } }), label);
+  let hint;
+  if (p === null) hint = 'Not chosen yet. You will be asked the first time you send.';
+  else if (p) hint = 'Students see each module once it opens. Things marked “published: false” stay hidden.';
+  else hint = 'New things arrive hidden from students. Draft never hides what they can already see.';
+  return h('div', { class: 'mode' },
+    h('div', { class: 'label', id: 'mode-l' }, 'Send to Canvas as'),
+    h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'mode-l' }, radio(false, 'Draft'), radio(true, 'Published')),
+    h('p', { class: 'hint' }, hint));
+}
+
+/* ---------- the lists ---------- */
+function renderLists() {
+  const modules = S.units.filter((u) => u.kind === 'module');
+  const rest = S.units.filter((u) => u.kind !== 'module');
+  const kids = [];
+  if (modules.length) {
+    kids.push(h('hr', { class: 'rule' }), h('section', { class: 'win' }, win(h('h2', null, 'The route: module by module'), '',
+      h('p', { class: 'section-note' }, 'Each folder in ', h('code', null, 'modules/'), ' is one Canvas module. Pick a name to see what is inside and what differs.'),
+      h('ol', { class: 'rows inset' }, modules.map(row)))));
+  }
+  if (rest.length) {
+    kids.push(h('section', { class: 'win' }, win(h('h2', null, 'The rest of the course'), '',
+      h('ul', { class: 'rows inset' }, rest.map(row)))));
+  }
+  $('lists').replaceChildren(...kids);
+}
+
+function row(u) {
+  const busy = running();
+  const needs = ['changed', 'new', 'untracked'].includes(u.status);
+  const meta = [];
+  if (u.subtitle && u.subtitle !== u.title) meta.push(u.subtitle);
+  if (u.opens) meta.push(`opens ${day(u.opens)}`);
+  let what = null;
+  if (u.status === 'changed') {
+    const sources = [...new Set(u.changed.map((c) => c.source).filter(Boolean))];
+    what = h('div', { class: 'row-what' }, h('b', null, u.changed.map((c) => c.label).join(' · ')),
+      sources.length ? h('span', { class: 'from' }, ' — from ', sources.map((s, i) => [i ? ', ' : '', h('code', null, s)])) : null);
+  } else if (u.status === 'error') {
+    what = h('div', { class: 'row-what' }, u.error);
+  } else if (u.status === 'untracked') {
+    what = h('div', { class: 'row-what from' }, 'It is in Canvas, but this page has no record of sending it, so there is nothing to compare with.');
+  } else if (u.status === 'same' && u.sent_at) {
+    meta.push(`${u.assumed ? 'taken as matching Canvas' : 'sent'} ${sentWhen(u.sent_at)}`);
+  }
+  const acts = h('div', { class: 'row-acts' });
+  if (u.status !== 'error') {
+    acts.append(h('button', { class: 'btn small', type: 'button', onclick: () => openDetail(u.id) },
+      u.status === 'changed' ? 'See changes' : 'Look inside', h('span', { class: 'vh' }, `: ${u.title}`)));
+  }
+  if (ready() && needs && !u.live) {
+    acts.append(h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => askRun({ ids: [u.id] }) },
+      'Send', h('span', { class: 'vh' }, ` ${u.title}`)));
+  } else if (ready() && needs && u.live) {
+    acts.append(h('button', { class: 'btn small danger', type: 'button', disabled: busy, onclick: () => askRun({ ids: [u.id] }) },
+      'Update anyway…', h('span', { class: 'vh' }, ` ${u.title}`)));
+  }
+  return h('li', { class: `row s-${u.status}`, id: `row-${u.id}` },
+    h('div', { class: 'row-main' },
+      h('div', { class: 'row-title' },
+        h('h3', null, u.status === 'error' ? u.title : h('button', { class: 'linkish', type: 'button', onclick: () => openDetail(u.id) }, u.title)),
+        h('span', { class: `stamp ${u.status}` }, STATUS[u.status]),
+        u.live ? h('span', { class: 'stamp live' }, 'Open to students') : null),
+      meta.length ? h('div', { class: 'row-meta' }, meta.join(' · ')) : null,
+      what,
+      (u.warnings || []).length ? h('div', { class: 'row-warn' }, u.warnings.join(' ')) : null,
+      (u.notes || []).length ? h('div', { class: 'row-warn' }, u.notes.join(' ')) : null),
+    acts);
+}
+
+/* ---------- small dialogs ---------- */
+function dialog(id, title, body, foot) {
+  const dlg = $(id);
+  dlg.replaceChildren(h('div', { class: 'win dlg' },
+    h('div', { class: 'win-title' }, h('h2', { id: `${id}-h` }, title),
+      h('button', { class: 'dlg-x', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, '×')),
+    body, foot ? h('div', { class: 'dlg-foot' }, foot) : null));
+  if (!dlg.open) dlg.showModal();
+  return dlg;
+}
+const cancelBtn = (id, word = 'Cancel') => h('button', { class: 'btn', type: 'button', onclick: () => $(id).close() }, word);
+
+function askRun(sel) {
+  const ids = sel.all ? S.units.filter((u) => u.status !== 'error').map((u) => u.id) : sel.ids;
+  const live = ids.filter((id) => unit(id).live);
+  const open = ids.filter((id) => !unit(id).live);
+  const forced = !sel.all && live.length > 0;
+  let chosen = pub();
+  let alsoLive = false;
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const go = h('button', { class: 'btn primary', type: 'button' }, forced ? 'Send it now' : 'Send now');
+  const title = sel.all ? 'Send the entire course?' : (ids.length === 1 ? `Send ${unit(ids[0]).title}?` : `Send these ${ids.length}?`);
+  const body = h('div', { class: 'win-body' });
+
+  const count = h('span');
+  if (sel.all) {
+    body.append(h('p', null, 'Every module, the syllabus and the course settings go again: ', count, ' of the course.'));
+    if (live.length) {
+      body.append(h('label', { class: 'choice' },
+        h('input', { type: 'checkbox', onchange: (e) => { alsoLive = e.target.checked; paint(); } }),
+        h('div', null, h('b', null, `Also update the ${plural(live.length, 'part', 'parts')} students can already see`),
+          h('span', null, `Left alone otherwise: ${listNames(live, 4)}. Students see changes to these straight away.`))));
+    }
+  } else {
+    body.append(h('p', null, ids.length === 1 ? 'This goes to Canvas:' : 'These go to Canvas:'),
+      h('ul', { class: 'sendlist' }, ids.map((id) => {
+        const u = unit(id);
+        const detail = u.status === 'changed' ? u.changed.map((c) => c.label).join(', ')
+          : u.status === 'same' ? 'no changes: sent again as it is' : STATUS[u.status].toLowerCase();
+        return h('li', null, h('b', null, u.title), ` (${detail})`);
+      })));
+    if (forced) {
+      body.append(h('div', { class: 'note bad' }, h('b', null, `${listNames(live)} ${live.length === 1 ? 'is' : 'are'} open to students. `),
+        'They will see this change straight away, and anything edited by hand there in Canvas is overwritten.'));
+    }
+  }
+  const radio = (value, label, text) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'confirm-mode', checked: chosen === value, onchange: () => { chosen = value; paint(); } }),
+    h('div', null, h('b', null, label), h('span', null, text)));
+  body.append(h('fieldset', null, h('legend', null, 'Send as'),
+    radio(false, 'Draft', 'New things arrive hidden from students. Nothing they can already see is hidden. For building a course before the term.'),
+    radio(true, 'Published', 'Students see each module when it opens. Once the course is live, choose this.')),
+    h('p', { class: 'hint', style: 'margin-top: 12px' },
+      S.session ? 'If Canvas has ended your sign-in, a browser window opens for you to sign in again.'
+        : 'A browser window opens for you to sign in to Canvas. The pigeon takes off once you are in.'),
+    error);
+
+  function paint() {
+    const sending = sel.all ? open.concat(alsoLive ? live : []) : ids;
+    count.textContent = plural(sending.length, 'part', 'parts');
+    go.disabled = chosen === null || !sending.length;
+  }
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    const req = { publish: chosen, force: sel.all ? alsoLive : forced };
+    if (sel.all) req.all = true; else req.units = ids;
+    try {
+      await startRun('/api/run', req);
+      mode = chosen;
+      $('confirm').close();
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+      go.disabled = false;
+    }
+  });
+  if ($('detail').open) $('detail').close();
+  dialog('confirm', title, body, [cancelBtn('confirm'), go]);
+  paint();
+}
+
+function askAssume() {
+  let chosen = pub();
+  const n = S.units.filter((u) => u.status === 'untracked').length;
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const go = h('button', { class: 'btn primary', type: 'button', disabled: chosen === null }, 'Start keeping track');
+  const radio = (value, label, text) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'assume-mode', checked: chosen === value, onchange: () => { chosen = value; go.disabled = false; } }),
+    h('div', null, h('b', null, label), h('span', null, text)));
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      await api('/api/assume', { publish: chosen });
+      mode = chosen;
+      $('confirm').close();
+      await refresh();
+    } catch (e) { error.textContent = e.message; error.hidden = false; go.disabled = false; }
+  });
+  dialog('confirm', 'Canvas already matches your files?', h('div', { class: 'win-body' },
+    h('p', null, `Nothing is sent. This page takes your word that the ${plural(n, 'part', 'parts')} already in Canvas match the files as they are right now, and shows what changes from here on.`),
+    h('p', null, 'If you are not sure, send the entire course instead: that is always safe.'),
+    h('fieldset', null, h('legend', null, 'In Canvas, they are'),
+      radio(false, 'Drafts', 'Not published: students cannot see them.'),
+      radio(true, 'Published', 'Students see each module when it opens.')),
+    error), [cancelBtn('confirm'), go]);
+}
+
+function askConnect() {
+  const c = S.course;
+  const body = h('div', { class: 'win-body' });
+  if (c.canvas) {
+    body.append(h('p', null, 'This folder is sent to ', h('b', null, c.name || c.url), '.'),
+      h('div', { class: 'note' }, h('b', null, 'Changing this starts a fresh record. '),
+        'What this page remembers about the old Canvas course is kept, but counts for nothing in the new one: everything shows as not in Canvas yet.'));
+  } else {
+    body.append(h('p', null, 'Tell the pigeon where to fly. The first time, use an empty course or a sandbox, so you can see what arrives before any student does.'));
+  }
+  body.append(connectForm(() => $('confirm').close()));
+  const foot = [cancelBtn('confirm')];
+  if (c.canvas) {
+    foot.unshift(h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+      try { await api('/api/connect', { disconnect: true }); $('confirm').close(); await refresh(); } catch (e) { alertRun(e.message); }
+    } }, 'Disconnect'));
+  }
+  dialog('confirm', c.canvas ? 'Send this folder somewhere else?' : 'Connect to a Canvas course', body, foot);
+  setTimeout(() => $('canvas-link')?.focus(), 50);
+}
+
+function askText(title, intro, label, hint, button, send) {
+  /* A dialog with one box in it: new course, open a folder. */
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
+  const go = h('button', { class: 'btn primary', type: 'submit', form: 'ask-form' }, button);
+  const form = h('form', { id: 'ask-form', onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    try { await send(input.value); $('confirm').close(); dismiss(); mode = null; await refresh(); }
+    catch (err) { error.textContent = err.message; error.hidden = false; go.disabled = false; }
+  } }, h('label', { class: 'field' }, h('span', null, label), input, hint ? h('small', null, hint) : null));
+  dialog('confirm', title, h('div', { class: 'win-body' }, h('p', null, intro), form, error), [cancelBtn('confirm'), go]);
+  setTimeout(() => input.focus(), 50);
+}
+const askNew = () => askText('Start a new course', 'You get a copy of the sample course in the courses folder, with your title on it. Change the files into your own course, a page at a time.',
+  'What is the course called?', 'For example: HIST 210: The History of Baskets', 'Make it', (title) => api('/api/new', { title }));
+const askOpen = () => askText('Open a course folder', 'Already have a course folder somewhere else on this computer (in Dropbox, say, or a git repository)? Tell the pigeon where.',
+  'Where is the folder?', 'The whole path, such as C:\\Users\\you\\Documents\\my-course or ~/Documents/my-course. It must have a course.yml in it.', 'Open it', (path) => api('/api/course', { path }));
+
+/* ---------- starting work, and watching it ---------- */
+async function startRun(path, req) {
+  const data = await api(path, req);
+  lastRequest = { path, req };
+  job = data.job;
+  jobLines = [];
+  adviceAtEnd = null;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  say(job.title);
+  if (!polling) pollJob();
+}
+async function signIn() { try { await startRun('/api/sign-in', {}); } catch (e) { alertRun(e.message); } }
+async function signOut() { try { await startRun('/api/sign-out', {}); } catch (e) { alertRun(e.message); } }
+function alertRun(message) {
+  job = { id: 'local', kind: 'local', title: 'That did not start', what: '', state: 'failed', error: message, lines: [], done: 0, total: 0, seconds: 0 };
+  jobLines = [{ text: message, kind: 'error' }];
+  renderRun();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function pollJob() {
+  polling = true;
+  let ticks = 0;
+  try {
+    for (;;) {
+      const data = await api(`/api/job?since=${jobLines.length}`);
+      if (!data.job) break;
+      if (!job || data.job.id !== job.id) jobLines = [];
+      jobLines.push(...data.job.lines);
+      const was = job && job.state;
+      job = data.job;
+      renderRun();
+      if (job.state !== 'running') {
+        adviceAtEnd = null;
+        if (job.kind === 'import') mode = null;
+        await refresh(true);
+        adviceAtEnd = JSON.stringify(S.advice ? [S.advice.ids, S.advice.held] : null);
+        if (was === 'running') say(runTitle());
+        break;
+      }
+      if (++ticks % 6 === 0 && job.kind === 'send') refresh(true);    // rows turn over as the send goes
+      await new Promise((r) => setTimeout(r, 650));
+    }
+  } catch (e) { /* the curtain is down */ }
+  polling = false;
+}
+
+function dismiss() {
+  if (job) dismissed = job.id;
+  job = null;
+  adviceAtEnd = null;
+  renderRun();
+}
+
+function runTitle() {
+  if (job.state === 'running') return job.stopping ? 'Stopping at the next safe moment…' : `${job.title}…`;
+  if (job.what === 'sign-in') return job.state === 'done' ? 'Signed in to Canvas.' : 'Signing in did not finish.';
+  if (job.what === 'sign-out') return job.state === 'done' ? 'Signed out.' : 'Signing out did not finish.';
+  if (job.kind === 'import') return job.state === 'done' ? 'Imported! Your course folder is ready.' : job.state === 'stopped' ? 'Import stopped. Nothing was kept.' : 'The import did not finish.';
+  if (job.kind === 'local') return job.title;
+  if (job.state === 'done') return `Delivered! Canvas has ${job.what}.`;
+  if (job.state === 'stopped') return 'Stopped.';
+  return 'The send did not finish.';
+}
+
+function renderRun() {
+  const box = $('run');
+  if (!job) { box.hidden = true; return; }
+  box.hidden = false;
+  const live = job.state === 'running';
+  const cls = live || job.state === 'done' ? 'go' : job.state === 'stopped' ? 'hot' : 'bad';
+  const kids = [h('p', { class: 'sign ' + (cls === 'go' ? '' : cls === 'hot' ? 'changed' : 'trouble') }, runTitle())];
+  if (live && job.total > 0) {
+    kids.push(h('div', { class: 'bar inset', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': job.total, 'aria-valuenow': job.done, 'aria-label': 'Progress' },
+      h('i', { style: `width: ${Math.round(100 * job.done / job.total)}%` })),
+    h('p', { class: 'bar-note' }, `${job.done} of ${job.total} sent`));
+  } else if (live) {
+    kids.push(h('div', { class: 'bar busy inset', role: 'progressbar', 'aria-label': 'Working' }, h('i')));
+  }
+  if (live && job.sign_in) {
+    kids.push(h('div', { class: 'signin-call', role: 'alert' },
+      h('strong', null, job.sign_in === 'waiting' ? 'Sign in to Canvas in the window that just opened.' : 'Opening a browser window for you to sign in…'),
+      `Sign in to ${S?.course?.canvas || 'Canvas'} there, the way you always do. Nothing is typed into this page, and your password never comes near it. It carries on by itself once you are in.`));
+  }
+  if (!live && job.kind === 'import' && job.state === 'done' && job.result) {
+    const r = job.result;
+    kids.push(h('p', { class: 'lede' }, 'It is the open course now, in ', h('code', null, r.folder), '. Have a look through the modules below, then open that folder and edit away.'));
+    if ((r.warnings || []).length) kids.push(h('div', { class: 'note' }, h('b', null, 'Worth a look before you send it anywhere:'), h('ul', null, r.warnings.map((n) => h('li', null, n)))));
+    if ((r.notes || []).length) kids.push(h('details', { class: 'help' }, h('summary', null, `What stayed behind, and other notes (${r.notes.length})`), h('ul', null, r.notes.map((n) => h('li', null, n)))));
+    kids.push(h('div', { class: 'note cool' }, h('b', null, 'Next: '), 'connect it to a new, empty Canvas course (a sandbox is ideal) and send it there first. Sending it back to the course it came from would replace every page there with this tool’s version of it.'));
+  }
+  const shown = jobLines.filter((l) => l.kind !== 'info' || /^(uploading|sending to|Reading|Signed in)/.test(l.text)).slice(-7);
+  if (shown.length) kids.push(h('ul', { class: 'steps' }, shown.map((l) => h('li', { class: l.kind }, pretty(l.text)))));
+  if (jobLines.length) {
+    const was = box.querySelector('details.log');
+    kids.push(h('details', { class: 'log', open: (was ? was.open : false) || job.state === 'failed' },
+      h('summary', null, 'Everything the pigeon said'),
+      h('pre', { class: 'loglines', tabindex: 0 }, jobLines.map((l) => h('span', { class: l.kind }, l.text + '\n')))));
+  }
+  const acts = h('div', { class: 'actions' });
+  if (live) {
+    acts.append(h('button', { class: 'btn', type: 'button', disabled: job.stopping,
+      onclick: async () => { try { await api('/api/stop', {}); job.stopping = true; renderRun(); } catch (e) { /* shown by the next poll */ } } },
+    job.sign_in ? 'Cancel' : 'Stop at the next safe moment'));
+  } else {
+    if (job.state === 'done' && job.kind === 'send' && S?.course?.url) {
+      acts.append(h('a', { class: 'btn', href: `${S.course.url}/modules`, target: '_blank', rel: 'noopener noreferrer' }, 'See it in Canvas ↗'));
+    }
+    if (job.state !== 'done' && lastRequest && job.kind !== 'local') {
+      acts.append(h('button', { class: 'btn', type: 'button', onclick: async () => { try { await startRun(lastRequest.path, lastRequest.req); } catch (e) { alertRun(e.message); } } }, 'Try again'));
+    }
+    acts.append(h('button', { class: 'btn', type: 'button', onclick: dismiss }, 'OK'));
+  }
+  kids.push(acts);
+  box.className = `win ${cls}`;
+  box.replaceChildren(...win(h('h2', { id: 'run-h' }, job.kind === 'import' ? 'Unpacking' : job.kind === 'sign' ? 'The front desk' : 'In flight'), '', kids));
+  const pre = box.querySelector('pre.loglines');
+  if (pre && live) pre.scrollTop = pre.scrollHeight;
+}
+
+function pretty(line) {
+  return line.replace(/^sent: /, 'Delivered: ').replace(/^uploaded: /, 'Uploaded ')
+    .replace(/^uploading: /, 'Uploading ').replace(/^captions: /, 'Captions attached: ').replace(/^wrote: /, 'Written to ')
+    .replace(/^\[sign-in\] /, '').replace(/^\[frozen\] /, 'Left alone: ').replace(/^\[skipped\] /, 'Skipped: ')
+    .replace(/^\[note\] /, 'Note: ').replace(/^\[kept\] /, 'Kept: ').replace(/^sending to: /, 'Flying to: ');
+}
+
+/* ---------- looking inside one part of the course ---------- */
+async function openDetail(id) {
+  const u0 = unit(id);
+  const sub = (u) => h('p', { class: 'dlg-sub' }, h('span', { class: `stamp ${u.status}` }, STATUS[u.status]), ' ',
+    u.live ? h('span', { class: 'stamp live' }, 'Open to students') : null, ' ',
+    [u.subtitle && u.subtitle !== u.title ? u.subtitle : null, u.opens ? `Opens ${day(u.opens)}` : null,
+      u.sent_at ? `${u.assumed ? 'Taken as matching Canvas' : 'Last sent'} ${sentWhen(u.sent_at)}${u.kind === 'settings' ? '' : (u.published ? ', published' : ', as a draft')}` : null]
+      .filter(Boolean).map((t) => `${t}.`).join(' '));
+  dialog('detail', u0.title, h('div', { class: 'win-body' }, sub(u0), h('p', { class: 'loading' }, 'Comparing…')));
+  let u;
+  try { u = await api(`/api/unit?id=${encodeURIComponent(id)}${pub() === null ? '' : `&publish=${pub() ? 1 : 0}`}`); }
+  catch (e) {
+    $('detail').querySelector('.win-body').replaceChildren(h('p', { class: 'dlg-error' }, e.message));
+    return;
+  }
+  const body = h('div', { class: 'win-body' }, sub(u));
+  if (u.status === 'untracked') body.append(h('p', null, 'This is in Canvas, but there is no record of what was sent, so there is nothing to compare with. Here is what a send would take.'));
+  if (u.status === 'new') body.append(h('p', null, 'This has not gone to Canvas yet. Here is what would be sent.'));
+  if (u.status === 'same') body.append(h('p', null, 'Canvas has exactly this. Nothing needs sending.'));
+  const remarks = [...(u.notes || []), ...(u.warnings || [])];
+  if (remarks.length) body.append(h('div', { class: 'note' }, h('ul', null, remarks.map((n) => h('li', null, n)))));
+  const order = (p) => (p.state === 'same' ? 1 : 0);
+  for (const p of [...u.parts].sort((a, b) => order(a) - order(b))) body.append(part(p));
+  const foot = [cancelBtn('detail', 'Close')];
+  const needs = ['changed', 'new', 'untracked'].includes(u.status);
+  if (u.status !== 'error' && ready()) {
+    foot.push(h('button', { class: 'btn' + (needs && !u.live ? ' primary' : '') + (u.live ? ' danger' : ''), type: 'button', disabled: running(),
+      onclick: () => askRun({ ids: [u.id] }) },
+    u.live ? 'Update anyway…' : needs ? `Send ${kindWord(u)}` : `Send ${kindWord(u)} again`));
+  }
+  dialog('detail', u.title, body, foot);
+}
+
+const PART_STATE = { changed: ['changed', 'Changed'], added: ['new', 'New'], dropped: ['changed', 'No longer sent'], same: ['same', 'Same'], unsent: ['untracked', 'To send'] };
+function part(p) {
+  const [cls, word] = PART_STATE[p.state];
+  const body = h('div', { class: 'part-body' });
+  if (p.fields && p.fields.length) {
+    body.append(h('table', { class: 'fields' }, h('tbody', null, p.fields.map((f) => h('tr', null,
+      h('th', { scope: 'row' }, f.label),
+      h('td', null, h('span', { class: 'was' }, f.old), h('span', { class: 'arrow', 'aria-label': 'becomes' }, '→'), h('b', null, f.new)))))));
+  }
+  if (p.diff && p.diff.length) body.append(diff(p.diff));
+  if (p.markup_only) body.append(h('p', null, 'The wording is the same; only the formatting or a link behind the text has changed.'));
+  if (p.files) body.append(h('ul', { class: 'filelist' }, p.files.map((f) => h('li', null, h('code', null, f.file), ': ', f.change))));
+  if (p.state === 'dropped') body.append(h('p', null, 'No longer in your files. Sending does not take it out of Canvas: this tool never deletes. Remove it there if it should go.'));
+
+  /* what the part holds as it stands: straight out for something new, tucked away otherwise */
+  const holds = [];
+  if (p.settings && p.settings.length) {
+    holds.push(h('table', { class: 'fields' }, h('tbody', null, p.settings.map((f) => h('tr', null, h('th', { scope: 'row' }, f.label), h('td', null, f.value))))));
+  }
+  if (p.lines && p.lines.length) holds.push(h('ul', { class: 'plainlist none' }, p.lines.map((l) => h('li', null, l))));
+  if (p.listing && p.listing.length) holds.push(h('ul', { class: 'plainlist' }, p.listing.map((f) => h('li', null, h('code', null, f)))));
+  if (holds.length && p.state !== 'dropped') {
+    if (p.state === 'unsent' || p.state === 'added') body.append(...holds);
+    else body.append(h('details', { class: 'inside' }, h('summary', null, 'As it stands now'), holds));
+  }
+
+  let show = null;
+  if (p.html !== undefined && p.state !== 'dropped') {
+    show = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false' }, 'Show the page', h('span', { class: 'vh' }, `: ${p.label}`));
+    let frame = null;
+    show.addEventListener('click', () => {
+      if (frame) { frame.remove(); frame = null; show.firstChild.textContent = 'Show the page'; show.setAttribute('aria-expanded', 'false'); return; }
+      /* The page as Canvas will show it, in a box that can run no script. */
+      frame = h('iframe', { class: 'preview', sandbox: 'allow-popups allow-popups-to-escape-sandbox', title: `${p.label}, as Canvas will show it`, referrerpolicy: 'no-referrer' });
+      frame.srcdoc = '<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font:16px/1.5 "Lato","Helvetica Neue",Helvetica,Arial,sans-serif;color:#2d3b45;margin:18px;max-width:900px}img,iframe{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #c7cdd1;padding:4px 8px}a{color:#0374b5}a[href="#"]{pointer-events:none}</style>' + p.html;
+      section.append(frame);
+      show.firstChild.textContent = 'Hide the page';
+      show.setAttribute('aria-expanded', 'true');
+    });
+  }
+  const section = h('section', { class: `part inset is-${p.state}` },
+    h('div', { class: 'part-head' }, h('h3', null, p.label), h('span', { class: `stamp ${cls}` }, word),
+      h('span', { class: 'from' }, p.source ? ['from ', h('code', null, p.source)] : null), show),
+    body);
+  return section;
+}
+
+function diff(rows) {
+  return h('div', { class: 'diff' }, rows.map((r) => {
+    if (r.op === 'gap') return h('div', { class: 'dl gap' }, h('span', { class: 'sign-col' }, '⋯'), h('span', { class: 'vh' }, 'unchanged lines'));
+    if (r.op === 'same') return h('div', { class: 'dl same' }, h('span', null, ''), h('span', null, r.text));
+    if (r.op === 'add') return h('div', { class: 'dl add' }, h('span', { 'aria-label': 'added' }, '+'), h('span', null, r.text));
+    if (r.op === 'del') return h('div', { class: 'dl del' }, h('span', { 'aria-label': 'removed' }, '−'), h('span', null, r.text));
+    return h('div', { class: 'dl edit' }, h('span', { 'aria-label': 'edited' }, '~'),
+      h('span', null, r.runs.map((x) => (x.t === 'same' ? x.text : h(x.t, null, x.text)))));
+  }));
+}
+
+/* ---------- importing a course from Canvas ---------- */
+let pendingUpload = null;       // an export that has been sent to this computer's program but not imported
+function dropUpload() {
+  if (pendingUpload) { api('/api/import/cancel', { token: pendingUpload }).catch(() => {}); pendingUpload = null; }
+}
+
+function openImport() {
+  if (running()) { alertRun('Wait for what is running to finish, then import.'); return; }
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const fail = (message) => { error.textContent = message; error.hidden = false; };
+  const bar = h('div', { class: 'bar inset', role: 'progressbar', 'aria-label': 'Copying the export', 'aria-valuemin': 0, 'aria-valuemax': 100, hidden: true }, h('i', { style: 'width: 0' }));
+  const barNote = h('p', { class: 'bar-note', hidden: true });
+  const file = h('input', { type: 'file', accept: '.imscc,.zip' });
+  const drop = h('label', { class: 'drop' }, h('b', null, 'Choose the export file'), ' (it ends in .imscc), or drag it onto this box', file);
+  const where = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
+  const look = h('button', { class: 'btn', type: 'submit' }, 'Look inside');
+
+  function send(f) {
+    /* Hand the file to the program on this computer, a piece at a time. */
+    error.hidden = true;
+    bar.hidden = barNote.hidden = false;
+    drop.hidden = true;
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/import/upload');
+    x.setRequestHeader('X-Session', KEY);
+    x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+    x.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.round(100 * e.loaded / e.total);
+      bar.firstChild.style.width = `${pct}%`;
+      bar.setAttribute('aria-valuenow', pct);
+      barNote.textContent = pct < 100 ? `Copying ${f.name}: ${size(e.loaded)} of ${size(e.total)}` : 'Looking inside…';
+    };
+    const back = (message) => { bar.hidden = barNote.hidden = true; drop.hidden = false; file.value = ''; fail(message); };
+    x.onerror = () => back('The file did not get across. Is Course Courier still running?');
+    x.onload = () => {
+      let data = {};
+      try { data = JSON.parse(x.responseText); } catch (e) { /* not an answer */ }
+      if (x.status !== 200) return back(data.error || `That did not work (${x.status}).`);
+      pendingUpload = data.token;
+      importPreview(data);
+    };
+    x.send(f);
+  }
+  file.addEventListener('change', () => { if (file.files[0]) send(file.files[0]); });
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) send(e.dataTransfer.files[0]); });
+
+  const body = h('div', { class: 'win-body' },
+    h('p', null, 'This turns a course that is already in Canvas into a folder of plain files you can edit. Canvas itself is not touched: you are working from a copy it gives you.'),
+    h('p', null, h('b', null, 'First, ask Canvas for the copy:')),
+    h('ol', { class: 'howto' },
+      h('li', null, 'Open the course in Canvas and choose ', h('b', null, 'Settings'), '.'),
+      h('li', null, 'On the right, choose ', h('b', null, 'Export Course Content'), '.'),
+      h('li', null, 'Pick ', h('b', null, 'Course'), ', then ', h('b', null, 'Create Export'), '. Big courses take a few minutes.'),
+      h('li', null, 'When it is ready, choose ', h('b', null, 'New Export'), ' to download a file ending in ', h('code', null, '.imscc'), '.')),
+    drop, bar, barNote,
+    h('details', { class: 'help' }, h('summary', null, 'A very big file? Tell the pigeon where it is instead'),
+      h('form', { class: 'inline-form', onsubmit: async (e) => {
+        e.preventDefault();
+        error.hidden = true; look.disabled = true;
+        try { importPreview(await api('/api/import/inspect', { path: where.value })); }
+        catch (err) { fail(err.message); }
+        look.disabled = false;
+      } }, h('label', { class: 'field' }, h('span', null, 'Where the export file is'), where,
+        h('small', null, 'The whole path, such as C:\\Users\\you\\Downloads\\my-course-export.imscc. Nothing is copied: it is read where it sits.')), look)),
+    error);
+  dialog('wizard', 'Import from Canvas: step 1 of 2', body, [cancelBtn('wizard')]);
+}
+
+function importPreview(data) {
+  const a = data.about || {};
+  const counts = a.counts || {};
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const folder = h('input', { type: 'text', value: data.folder, autocomplete: 'off', spellcheck: 'false' });
+  const files = h('input', { type: 'checkbox', checked: true });
+  const go = h('button', { class: 'btn primary', type: 'button' }, 'Import it');
+  const tile = (n, word) => (n ? h('div', null, n, h('small', null, word)) : null);
+  const body = h('div', { class: 'win-body' },
+    h('p', { class: 'sign first' }, a.title || data.name),
+    h('p', null, 'Here is what the pigeon found in ', h('code', null, data.name), ':'),
+    h('div', { class: 'counts' }, tile(counts.modules, 'modules'), tile(counts.pages, 'pages'), tile(counts.assignments, 'assignments'),
+      tile(counts.discussions, 'discussions'), tile(counts.files, 'files')));
+  if ((a.modules || []).length) {
+    body.append(h('details', { class: 'help' }, h('summary', null, 'See the modules'),
+      a.modules.map((m) => [h('p', null, h('b', null, m.title), m.published === false ? ' (unpublished)' : ''),
+        h('ul', { class: 'plainlist' }, (m.items || []).map((i) => h('li', { class: i.comes_across === false ? 'gone' : '' }, `${i.title} `, h('small', null, `(${i.kind}${i.comes_across === false ? ': stays in Canvas' : ''})`))))])));
+  }
+  if ((a.left_behind || []).length) {
+    body.append(h('div', { class: 'note' }, h('b', null, 'What will not come across: '), h('ul', null, a.left_behind.map((n) => h('li', null, n)))));
+  }
+  body.append(
+    h('label', { class: 'field' }, h('span', null, 'Name for the new course folder'), folder,
+      h('small', null, 'It is made in ', h('code', null, data.into), '.')),
+    h('label', { class: 'choice' }, files, h('div', null, h('b', null, 'Bring the files too'),
+      h('span', null, counts.files ? `${plural(counts.files, 'file', 'files')}${a.files_bytes ? `, ${size(a.files_bytes)}` : ''}: pictures, PDFs and anything else the pages use.` : 'Pictures, PDFs and anything else the pages use.'))),
+    error);
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    const req = { folder: folder.value, files: files.checked };
+    if (data.token) req.token = data.token; else req.path = data.path;
+    try {
+      await startRun('/api/import/run', req);
+      pendingUpload = null;       // the import job clears it away itself
+      $('wizard').close();
+    } catch (e) { error.textContent = e.message; error.hidden = false; go.disabled = false; }
+  });
+  dialog('wizard', 'Import from Canvas: step 2 of 2', body,
+    [h('button', { class: 'btn', type: 'button', onclick: () => { dropUpload(); openImport(); } }, 'Back'), cancelBtn('wizard'), go]);
+}
+
+/* ---------- odds and ends ---------- */
+$('nav-import').addEventListener('click', openImport);
+$('nav-new').addEventListener('click', askNew);
+$('nav-open').addEventListener('click', askOpen);
+$('wizard').addEventListener('close', dropUpload);
+
+const calm = () => document.documentElement.hasAttribute('data-calm');
+const paintCalm = () => { $('calm').textContent = `Calm mode: ${calm() ? 'on' : 'off'}`; $('calm').setAttribute('aria-pressed', String(calm())); };
+$('calm').addEventListener('click', () => {
+  document.documentElement.toggleAttribute('data-calm');
+  try { localStorage.setItem('course-courier-calm', calm() ? '1' : '0'); } catch (e) {}
+  paintCalm();
+});
+paintCalm();
+
+$('quit').addEventListener('click', async () => {
+  try {
+    await api('/api/quit', {});
+    veil('It is now safe to close this tab.', 'Course Courier has shut down. Start it again whenever your course files change.');
+  } catch (e) { if (!gone) alertRun(e.message); }
+});
+for (const id of ['detail', 'confirm', 'wizard']) {
+  $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).close(); });   // a click on the backdrop
+}
+/* Coming back from your editor: look at the files again. */
+const lookAgain = () => {
+  if (gone || !S || running() || document.hidden) return;
+  if (document.querySelector('dialog[open]') || Date.now() - lastScan < 2000) return;
+  refresh(true);
+};
+window.addEventListener('focus', lookAgain);
+document.addEventListener('visibilitychange', lookAgain);
+
+refresh();
+</script>
+</body>
+</html>

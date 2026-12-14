@@ -1,0 +1,4 @@
+# For working on the tool itself: python -m pytest
+-r requirements.txt
+pytest>=8.0
+responses>=0.25
