@@ -330,7 +330,7 @@ def test_only_the_canvas_sites_own_cookies_count_as_the_session():
     assert own("canvas.example.edu", {"domain": ".canvas.example.edu"})
     assert not own("canvas.example.edu", {"domain": ".example.edu"})       # the whole university
     assert not own("canvas.example.edu", {"domain": "x.canvas.example.edu"})
-    assert not own("ucf.edu.evil.test", {"domain": ".example.edu"})
+    assert not own("example.edu.evil.test", {"domain": ".example.edu"})
     assert not own("canvas.example.edu", {"domain": ""}) and not own("canvas.example.edu", {})
     # a cookie another host set along the way is not saved with the session
     c = c42()
