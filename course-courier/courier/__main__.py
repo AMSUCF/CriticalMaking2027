@@ -9,9 +9,15 @@
     python -m courier import my-export.imscc
     python -m courier new "My Course"
     python -m courier sign-in | sign-out
+    python -m courier stay-signed-in on | off
 
 Everything works on the course that is open (the one the page last showed);
 --course FOLDER picks another.
+
+A Canvas sign-in lasts as long as the command that asked for it: nothing
+about it is kept on this computer, so each command that talks to Canvas
+opens the sign-in window. `stay-signed-in on` keeps it in a file between
+commands instead, until `sign-out` or `stay-signed-in off`.
 """
 from __future__ import annotations
 
@@ -65,12 +71,42 @@ def _check(args) -> int:
 
 
 def _send(args) -> int:
-    from . import deploy
+    from . import deploy, workspace
     if not args.all and not args.names:
         raise SystemExit("Say what to send: --all, or names such as week-1-reeds, "
                          "syllabus, loose, settings.")
     return deploy.send(_course(args), units=args.names, everything=args.all,
-                       publish=args.publish, force=args.force, dry_run=args.dry_run)
+                       publish=args.publish, force=args.force, dry_run=args.dry_run,
+                       remember=workspace.stay_signed_in())
+
+
+def _sign_in(args) -> int:
+    from . import deploy, workspace
+    stay = workspace.stay_signed_in()
+    deploy.check_connection(_course(args), remember=stay)
+    if not stay:
+        print("The connection works. This sign-in is not kept: the next command that "
+              "talks to Canvas will ask again (python -m courier stay-signed-in on "
+              "changes that).")
+    return 0
+
+
+def _stay(args) -> int:
+    from . import canvas_session, workspace
+    if args.state is None:
+        print("Stay signed in: " + ("on" if workspace.stay_signed_in() else "off"))
+        return 0
+    on = args.state == "on"
+    workspace.set_stay_signed_in(on)
+    if on:
+        print("From the next sign-in, your Canvas sign-in is kept in "
+              f"{canvas_session.SESSION_FILE.name} in the tool's folder, until you sign "
+              "out or turn this off. Treat that file like a password.")
+    else:
+        gone = canvas_session.forget_saved()
+        print("Your Canvas sign-in is no longer kept between runs"
+              + (": the saved copy is deleted." if gone else "."))
+    return 0
 
 
 def _connect(args) -> int:
@@ -152,7 +188,11 @@ def main(argv=None) -> int:
     n.add_argument("title")
 
     sub.add_parser("sign-in", help="sign in to Canvas and check the connection")
-    sub.add_parser("sign-out", help="end the saved Canvas session and delete it")
+    sub.add_parser("sign-out", help="end the Canvas session and delete any saved copy")
+    k = sub.add_parser("stay-signed-in",
+                       help="keep the Canvas sign-in on this computer between runs, "
+                            "or stop (alone: says which)")
+    k.add_argument("state", nargs="?", choices=["on", "off"])
 
     args = ap.parse_args(argv)
     if args.cmd in (None, "gui"):
@@ -171,9 +211,9 @@ def main(argv=None) -> int:
     if args.cmd == "new":
         return _new(args)
     if args.cmd == "sign-in":
-        from . import deploy
-        deploy.check_connection(_course(args))
-        return 0
+        return _sign_in(args)
+    if args.cmd == "stay-signed-in":
+        return _stay(args)
     from . import canvas_session
     canvas_session.sign_out()
     return 0

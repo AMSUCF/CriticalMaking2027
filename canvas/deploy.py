@@ -248,15 +248,24 @@ def _load_env(quiet: bool = False) -> tuple[str, str]:
     return f"{parts.scheme}://{parts.netloc}", course
 
 
+def stay_signed_in() -> bool:
+    """Whether the Canvas sign-in is kept on disk between runs: only if
+    canvas/.env says CANVAS_STAY_SIGNED_IN=yes. Without it the sign-in lasts
+    as long as the program runs, and is written nowhere. Call after
+    _load_env(), which reads .env."""
+    return os.environ.get("CANVAS_STAY_SIGNED_IN", "").strip().lower() in (
+        "1", "yes", "true", "on")
+
+
 def _connect(cfg: dict, args, doing: str = "deploying to"):
-    """Sign in to Canvas (or pick up the saved session) and open the course.
-    Returns (client, course id, Canvas address, save_session, Canvas's
-    record of the course)."""
+    """Sign in to Canvas (or carry on with the session this run already
+    holds) and open the course. Returns (client, course id, Canvas address,
+    save_session, Canvas's record of the course)."""
     base, course_id = _load_env()
     import requests
     import canvas_session
     from canvas_client import CanvasClient
-    remember = not args.no_save_session
+    remember = stay_signed_in()
     try:
         cookies, user = canvas_session.connect(base, fresh=args.sign_in, remember=remember,
                                                cancel=STOP.is_set)
@@ -273,8 +282,9 @@ def _connect(cfg: dict, args, doing: str = "deploying to"):
     client = CanvasClient(base, course_id, cookies, reauth=reauth)
 
     def save_session():
-        if remember:
-            canvas_session.save(base, client.cookies(), user)
+        # Canvas renews its cookies as it goes: keep the newest for this run
+        # (and on disk, but only when asked to remember)
+        canvas_session.keep(base, client.cookies(), user, remember)
 
     try:
         info = client.course_info()
@@ -332,13 +342,11 @@ def main(argv=None) -> int:
                     help="also redeploy modules (and Activity Verification) that "
                          "have already opened")
     ap.add_argument("--sign-in", action="store_true",
-                    help="sign in to Canvas in a new browser window even if the "
-                         "saved session is still good; alone, just checks the course")
+                    help="sign in to Canvas in a new browser window even if a "
+                         "session is still good; alone, just checks the course")
     ap.add_argument("--sign-out", action="store_true",
-                    help="end the saved Canvas session and delete it")
-    ap.add_argument("--no-save-session", action="store_true",
-                    help="keep the signed-in session in memory only: don't read "
-                         "or write .session.json")
+                    help="end the Canvas session and delete any saved copy "
+                         "(one is saved only with CANVAS_STAY_SIGNED_IN=yes in .env)")
     args = ap.parse_args(argv)
 
     if args.sign_out:
@@ -367,6 +375,9 @@ def main(argv=None) -> int:
         _, course_id, base, save_session, info = _connect(
             cfg, args, doing="signed in; the course is")
         save_session()
+        if not stay_signed_in():
+            print("[sign-in] this sign-in lasts until this program stops: nothing about "
+                  "it is kept on this computer")
         changes.Tracker(changes.course_key(base, course_id), cfg, root, {}, False, info).save()
         return 0
     else:

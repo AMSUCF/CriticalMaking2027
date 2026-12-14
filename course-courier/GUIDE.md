@@ -44,8 +44,10 @@ Three promises it keeps:
    in Canvas stays until *you* remove it there.
 2. **It never touches what students can already see unless you say so,**
    one module at a time, with a button that says "Update anyway…".
-3. **It never sees your password.** You sign in to Canvas in a normal
-   browser window, the way you always do.
+3. **It never sees your password, and it does not keep your sign-in.**
+   You sign in to Canvas in a normal browser window, the way you always
+   do. The tool holds that sign-in only while it is running, and writes it
+   nowhere unless you tick **Stay signed in**.
 
 > **Be kind to yourself: practise first.** This is a young tool. Before you
 > point it at a course with students in it, send the sample course (or your
@@ -137,7 +139,8 @@ notes explaining itself. It is there to be poked.
    nothing, if there were any) and **Send now**.
 5. **A browser window opens.** Sign in to Canvas there as usual, two-step
    codes and all. When you are in, the window closes by itself and the
-   sending starts. You will not be asked again for a while.
+   sending starts. You will not be asked again until you shut the Courier
+   down (or Canvas ends the sign-in, a day or so later at most schools).
 6. Watch the parcels go. When the sign says **Delivered!**, press **See it
    in Canvas** and have a look around the Modules page.
 
@@ -450,17 +453,32 @@ accident.
 
 **Signing in.** The tool opens a Chrome or Edge window at your school's
 Canvas, and you sign in to *Canvas*, not to the tool. It then works as you,
-with the same powers you have in the browser, until Canvas ends the
-session (a day or so, at most schools). Then the window simply opens again.
-**Sign out** on the page ends it sooner.
+with the same powers you have in the browser.
+
+**How long it lasts.** The sign-in lives in the running program's memory
+and nowhere else. Send as many times as you like while the page is open;
+**Shut down** the Courier (or close its black window) and the sign-in is
+forgotten, so the next time you start it, the first send opens the sign-in
+window again. Canvas also ends a sign-in by itself after a while (a day or
+so, at most schools); then the window simply opens again. **Sign out** on
+the page ends it sooner, at Canvas as well as here.
+
+**Stay signed in (optional).** If signing in every time you start the tool
+is a nuisance, and the computer is yours alone, tick **Stay signed in** in
+the *Canvas* window on the right. From then on the sign-in is also kept in a
+file, `.session.json`, in the tool's folder, and the tool picks it up the
+next time it starts. Untick the box, or press **Sign out**, and that file is
+deleted there and then. Leave the box alone on a shared or borrowed
+computer: anyone who can read that file is signed in to Canvas as you
+until the sign-in ends.
 
 **What is kept on your computer:**
 
 | Where | What | Share it? |
 | --- | --- | --- |
-| `.session.json`, in the tool's folder | Your Canvas session | **Never.** It is as good as your password while it lasts. |
+| `.session.json`, in the tool's folder: only while **Stay signed in** is ticked | Your Canvas sign-in | **Never.** It is as good as your password while it lasts. |
 | `.courier/`, in each course folder | Which Canvas course the folder goes to, and what was last sent | No need. It only means something on this computer. |
-| `.courier-settings.json`, in the tool's folder | Which course folders you have opened; the counter | No need. |
+| `.courier-settings.json`, in the tool's folder | Which course folders you have opened; the counter; whether **Stay signed in** is ticked | No need. |
 
 If you keep your course in git, none of these are committed: each is listed
 in a `.gitignore` already.
@@ -490,9 +508,16 @@ write `start.bat` where this says `./start.sh`):
 ./start.sh import ~/Downloads/my-course-export.imscc
 ./start.sh new "HIST 210: The History of Baskets"
 ./start.sh --course ~/Documents/my-course check     # work on another folder
+./start.sh sign-in                  # sign in and check the connection, sending nothing
+./start.sh sign-out                 # end the sign-in, at Canvas too
+./start.sh stay-signed-in on        # the "Stay signed in" box (off turns it off again)
 ```
 
 `--force` on `send` is the command line's "Update anyway…".
+
+Each command is its own short run of the program, and a sign-in lasts only
+as long as the run that asked for it. So, typed, every `send` opens the
+sign-in window, unless **Stay signed in** is on.
 
 ---
 
@@ -504,6 +529,7 @@ write `start.bat` where this says `./start.sh`):
 | **A stamp says "Can't be read"** | The row names the file and the line. Nine times in ten it is a tab instead of spaces, or a colon in a title without quotes round it. |
 | **No browser window opens to sign in** | The tool looks for Chrome or Edge. If yours is somewhere unusual, set the environment variable `CANVAS_BROWSER` to the browser's full path before starting. |
 | **"Canvas answered 401" or "403"** | Your session ended, or you are not a teacher in that course. Press **Sign out**, then send again and sign in afresh. |
+| **It asks me to sign in every time I start it** | That is how it is meant to work: the sign-in is not kept on your computer. On a computer that is yours alone, tick **Stay signed in** (see *Signing in, and what is kept where*). |
 | **"Canvas answered 404"** | The address you connected goes to a course that is not there (or that you cannot see). Check it with **Send somewhere else…**. |
 | **Everything says "Not in Canvas yet", but it is there** | The folder has been connected to a different Canvas course, or the `.courier` drawer is gone. The next send finds things again by their titles and updates them in place. |
 | **A link was left out** | It pointed at a file that is not in the course folder, or a page not listed in any module. The row's note says which. |

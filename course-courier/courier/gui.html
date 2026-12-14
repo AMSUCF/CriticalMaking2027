@@ -224,6 +224,8 @@ dialog::backdrop { background: repeating-conic-gradient(rgba(0, 0, 40, .82) 0 25
 .choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; cursor: pointer; min-height: 44px; }
 .choice input { width: 20px; height: 20px; margin-top: 3px; flex: none; }
 .choice b { display: block; } .choice span { font-size: .93rem; }
+.choice.stay { margin-top: 8px; border-top: 1px dotted var(--chrome-dark); }
+.choice.stay span { font-size: .86rem; }
 fieldset { border: 2px groove #fff; margin: 14px 0 0; padding: 6px 12px 10px; } legend { font: bold .92rem var(--ui); padding: 0 6px; }
 .sendlist { margin: 6px 0; padding-left: 20px; }
 
@@ -602,7 +604,15 @@ function renderSide() {
         S.session ? h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: signOut }, 'Sign out')
           : h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: signIn }, 'Sign in to Canvas'),
         h('a', { class: 'btn small', href: `${c.url}/modules`, target: '_blank', rel: 'noopener noreferrer' }, 'Open it in Canvas ↗'),
-        h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: askConnect }, 'Send somewhere else…')));
+        h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: askConnect }, 'Send somewhere else…')),
+      /* off unless asked for: the sign-in then lives only as long as this program runs */
+      h('label', { class: 'choice stay' },
+        h('input', { type: 'checkbox', checked: S.stay_signed_in === true, disabled: busy,
+          onchange: (e) => staySignedIn(e.target.checked) }),
+        h('div', null, h('b', null, 'Stay signed in'),
+          h('span', null, S.stay_signed_in
+            ? 'Your Canvas sign-in is kept in a file on this computer until you sign out. Leave this off on a shared computer.'
+            : 'Off: nothing about your sign-in is kept on this computer. It is forgotten when you shut the Courier down.'))));
     } else {
       body.push(h('p', null, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'Not connected to a Canvas course yet.'),
         h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: askConnect }, 'Connect to Canvas…'));
@@ -1022,6 +1032,10 @@ async function startRun(path, req) {
 }
 async function signIn() { try { await startRun('/api/sign-in', {}); } catch (e) { alertRun(e.message); } }
 async function signOut() { try { await startRun('/api/sign-out', {}); } catch (e) { alertRun(e.message); } }
+async function staySignedIn(on) {
+  try { await api('/api/stay-signed-in', { on }); } catch (e) { alertRun(e.message); }
+  refresh(true);                          // the box shows what the program now has, either way
+}
 function alertRun(message) {
   job = { id: 'local', kind: 'local', title: 'That did not start', what: '', state: 'failed', error: message, lines: [], done: 0, total: 0, seconds: 0 };
   jobLines = [{ text: message, kind: 'error' }];

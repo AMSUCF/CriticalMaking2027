@@ -31,12 +31,18 @@ def make_media(canvas: Path) -> None:
 
 @pytest.fixture(autouse=True)
 def session_file(tmp_path, monkeypatch):
-    """Where a test's saved sign-in goes: never the real canvas/.session.json."""
+    """Where a test's saved sign-in would go: never the real
+    canvas/.session.json. And no test starts, or leaves the next one, signed
+    in or asked to stay signed in: the sign-in a run holds in memory is
+    emptied on both sides."""
     import canvas_session
     path = tmp_path / "saved-session" / ".session.json"
     path.parent.mkdir()
     monkeypatch.setattr(canvas_session, "SESSION_FILE", path)
-    return path
+    monkeypatch.delenv("CANVAS_STAY_SIGNED_IN", raising=False)
+    canvas_session._HELD.clear()
+    yield path
+    canvas_session._HELD.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -11,7 +11,9 @@ It is served to this computer only: the server listens on 127.0.0.1, turns
 away any request not addressed to it by that name (so another site can't
 reach it through a DNS trick), and wants a secret, made anew at each launch
 and handed to the page in its address, on every request (so another page in
-the browser can't drive it). The Canvas sign-in never goes to the page.
+the browser can't drive it). The Canvas sign-in never goes to the page:
+it stays in this program's memory until the page is shut down, and is on
+disk only if "Stay signed in" is ticked (canvas_session.py).
 """
 from __future__ import annotations
 
@@ -184,7 +186,8 @@ class App:
                "publish": publish, "last_publish": None, "notes": [],
                "job": self.job.view(10 ** 9) if self.job else None,
                "courses": workspace.known(), "current": str(root) if root else None,
-               "course": None, "session": None, "deliveries": workspace.deliveries()}
+               "course": None, "session": None, "deliveries": workspace.deliveries(),
+               "stay_signed_in": workspace.stay_signed_in()}
         if root is None:
             out["stage"] = "no-course"
             return out
@@ -195,7 +198,8 @@ class App:
                                        for r in out["courses"]),
                          "canvas": urlsplit(base).hostname if base else None,
                          "url": f"{base}/courses/{course_id}" if base else None}
-        out["session"] = canvas_session.saved_user(base) if base else None
+        out["session"] = (canvas_session.signed_in_as(base, out["stay_signed_in"])
+                          if base else None)
         try:
             _, course, units, ledger, publish = self.picture(publish)
         except ValueError as e:
@@ -297,12 +301,14 @@ class App:
         if store.connection(root) is None:
             return 409, {"error": "Connect this folder to a Canvas course first."}
         by_id = {u["id"]: u for u in units}
+        remember = workspace.stay_signed_in()
         if body.get("all") is True:
             chosen = [u for u in units if u["status"] != "error" and (force or not u["live"])]
             title, what = "Sending the entire course", "the entire course"
 
             def work(job):
-                return deploy.send(root, everything=True, publish=publish, force=force)
+                return deploy.send(root, everything=True, publish=publish, force=force,
+                                   remember=remember)
         else:
             ids = body.get("units")
             if not isinstance(ids, list) or not ids or not all(i in by_id for i in ids):
@@ -325,7 +331,8 @@ class App:
                 title = f"Sending {len(chosen)} parts of the course"
 
             def work(job):
-                return deploy.send(root, units=ids, publish=publish, force=force)
+                return deploy.send(root, units=ids, publish=publish, force=force,
+                                   remember=remember)
         if not chosen:
             return 409, {"error": "There is nothing to send."}
         job = self.start(title, work, len(chosen), what)
@@ -360,9 +367,11 @@ class App:
         if signing_in and (root is None or store.connection(root) is None):
             return 409, {"error": "Connect this folder to a Canvas course first."}
 
+        remember = workspace.stay_signed_in()
+
         def work(job):
             if signing_in:
-                deploy.check_connection(root)
+                deploy.check_connection(root, remember=remember)
             else:
                 canvas_session.sign_out()
             return 0
@@ -372,6 +381,27 @@ class App:
         if job is None:
             return 409, {"error": "Something is already running."}
         return 200, {"job": job.view()}
+
+    def stay_signed_in(self, body: dict) -> tuple[int, dict]:
+        """Turn keeping the Canvas sign-in on disk on or off. Off deletes
+        the saved copy there and then (the page itself stays signed in until
+        it is shut down); on saves the sign-in the page is holding, if any."""
+        on = body.get("on")
+        if not isinstance(on, bool):
+            return 400, {"error": "Say whether to stay signed in or not."}
+        with self.lock:
+            busy = self._idle()             # a run would save as it was told when it began
+            if busy:
+                return busy
+            workspace.set_stay_signed_in(on)
+            if on:
+                root = self.root()
+                conn = store.connection(root) if root else None
+                if conn:
+                    canvas_session.remember_held(conn[0])
+            else:
+                canvas_session.forget_saved()
+            return 200, {"stay_signed_in": on}
 
     # --- which course ---------------------------------------------------------------------
 
@@ -731,6 +761,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"stopping": app.stop()})
             if path in ("/api/sign-in", "/api/sign-out"):
                 return self._send(*app.sign(path == "/api/sign-in"))
+            if path == "/api/stay-signed-in":
+                return self._send(*app.stay_signed_in(body))
             if path == "/api/course":
                 return self._send(*app.open_course(body))
             if path == "/api/new":

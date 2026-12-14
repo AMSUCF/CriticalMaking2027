@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+import canvas_session
 import deploy
 
 
@@ -82,14 +83,16 @@ def test_full_deploy_on_a_signed_in_session(course, live, signer, capsys):
     assert all(a["use_for_grading"] == "1" for a in live.associations.values())
 
 
-def test_second_run_reuses_the_saved_session_and_everything_else(course, live, signer, capsys):
+def test_second_run_reuses_the_session_and_everything_else(course, live, signer, session_file,
+                                                         capsys):
     assert deploy.main(["--all"]) == 0
     before = (dict(live.modules), set(live.pages), set(live.discussions),
               set(live.assignments), set(live.files), set(live.rubrics))
     logins = live.logins
     assert deploy.main(["--all", "--publish"]) == 0
     assert len(signer) == 1 and live.logins == logins            # no second sign-in
-    assert "using the saved Canvas session (Test Professor)" in capsys.readouterr().out
+    assert "still signed in to Canvas (Test Professor)" in capsys.readouterr().out
+    assert not session_file.exists()                             # held in memory, no more
     assert (dict(live.modules), set(live.pages), set(live.discussions),
             set(live.assignments), set(live.files), set(live.rubrics)) == before
     assert live.storage_uploads == 4                             # nothing uploaded twice
@@ -115,23 +118,63 @@ def test_session_ending_midway_signs_in_again_and_finishes(course, live, signer,
     assert len(signer) == 2
 
 
+def test_a_new_program_starts_signed_out(course, live, signer, session_file, capsys):
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert not session_file.exists()
+    canvas_session._HELD.clear()                  # the program stops; another starts
+    assert deploy.main(["--week", "two_comic"]) == 0
+    assert len(signer) == 2 and not session_file.exists()
+
+
+def test_stay_signed_in_keeps_the_session_for_the_next_program(course, live, signer,
+                                                              session_file, monkeypatch, capsys):
+    monkeypatch.setenv("CANVAS_STAY_SIGNED_IN", "yes")
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    saved = json.loads(session_file.read_text(encoding="utf-8"))
+    assert saved["canvas"] == live.canvas_base and saved["user"]["name"] == "Test Professor"
+    canvas_session._HELD.clear()                  # the program stops; another starts
+    assert deploy.main(["--week", "two_comic"]) == 0
+    assert len(signer) == 1
+    assert "using the saved Canvas session (Test Professor)" in capsys.readouterr().out
+    # the line comes out of .env: the next run clears the saved copy away
+    monkeypatch.delenv("CANVAS_STAY_SIGNED_IN")
+    canvas_session._HELD.clear()
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert len(signer) == 2 and not session_file.exists()
+    assert "deleted the Canvas sign-in an earlier run saved" in capsys.readouterr().out
+
+
 def test_sign_in_then_sign_out(course, live, signer, session_file, monkeypatch, capsys):
     assert deploy.main(["--sign-in"]) == 0
     assert "signed in; the course is: Critical Making (ENG6819-0W60)" in capsys.readouterr().out
-    assert session_file.exists() and not live.modules
-    monkeypatch.chdir(course.parent)             # not canvas/: the session is still found
+    assert not session_file.exists() and not live.modules
+    assert canvas_session.signed_in_as(live.canvas_base) == "Test Professor"
     assert deploy.main(["--sign-out"]) == 0
-    monkeypatch.chdir(course)
-    assert not session_file.exists()
     assert live.sessions == set() and live.logouts == 1
+    assert canvas_session.signed_in_as(live.canvas_base) is None
     assert deploy.main(["--week", "one_selfie"]) == 0
     assert len(signer) == 2                                      # had to sign in again
 
 
-def test_no_save_session_leaves_nothing_on_disk(course, live, signer, session_file):
-    assert deploy.main(["--week", "one_selfie", "--no-save-session"]) == 0
+def test_sign_out_of_a_saved_session_from_another_folder(course, live, signer, session_file,
+                                                         monkeypatch):
+    monkeypatch.setenv("CANVAS_STAY_SIGNED_IN", "yes")
+    assert deploy.main(["--sign-in"]) == 0
+    assert session_file.exists()
+    canvas_session._HELD.clear()                 # a later command, in a new program
+    monkeypatch.chdir(course.parent)             # not canvas/: the session is still found
+    assert deploy.main(["--sign-out"]) == 0
     assert not session_file.exists()
-    assert live.module_named("Week Two: Selfie")
+    assert live.sessions == set() and live.logouts == 1
+
+
+def test_a_deploy_leaves_no_sign_in_on_disk(course, live, signer, session_file):
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert not session_file.exists() and live.module_named("Week Two: Selfie")
+    held = [c["value"].encode() for c in canvas_session.held(live.canvas_base)]
+    for path in list(course.rglob("*")) + list(session_file.parent.rglob("*")):
+        if path.is_file():
+            assert not any(v in path.read_bytes() for v in held), path
 
 
 def test_course_this_account_cannot_open(course, live, signer, monkeypatch):

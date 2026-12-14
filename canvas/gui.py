@@ -41,7 +41,8 @@ HERE = Path(__file__).resolve().parent
 PAGE = HERE / "gui.html"
 LOCK_FILE = HERE / ".gui.json"      # where a running copy can be found
 APP = "canvas-course-updater"
-ENV_NAMES = ("CANVAS_URL", "CANVAS_API_URL", "CANVAS_COURSE_ID", "CANVAS_API_TOKEN")
+ENV_NAMES = ("CANVAS_URL", "CANVAS_API_URL", "CANVAS_COURSE_ID", "CANVAS_API_TOKEN",
+             "CANVAS_STAY_SIGNED_IN")
 MAX_LINES = 4000
 
 
@@ -224,7 +225,10 @@ class App:
             "name": ledger.get("course_name"), "code": ledger.get("course_code"),
             "published": ledger.get("course_published"),
         }
-        out["session"] = canvas_session.saved_user(base) if base else None
+        # held by this program until it shuts down; on disk only if .env asks
+        out["stay_signed_in"] = deploy.stay_signed_in()
+        out["session"] = (canvas_session.signed_in_as(base, out["stay_signed_in"])
+                          if base else None)
         out["publish"] = publish
         out["last_publish"] = changes.standing_publish(ledger)
         out["units"] = [_summary(u) for u in units]

@@ -310,7 +310,9 @@ SIGNED_IN = [{"name": "canvas_session", "value": "s1", "domain": "c.t", "path": 
 
 def _live(monkeypatch, canvas, fake, state=None):
     """deploy.main() against `fake`, signed in without a browser. What the
-    run did about its session is in fake.signins / fake.built / fake.saved."""
+    run did about its session is in fake.signins / fake.built, what it wrote
+    to disk in fake.saved (nothing, unless .env asks to stay signed in), and
+    what it holds for the rest of the run in canvas_session.held()."""
     for k, v in {"CANVAS_URL": "https://c.t", "CANVAS_COURSE_ID": "42"}.items():
         monkeypatch.setenv(k, v)
     for k in ("CANVAS_API_URL", "CANVAS_API_TOKEN"):
@@ -320,7 +322,7 @@ def _live(monkeypatch, canvas, fake, state=None):
         (canvas / ".state.json").write_text(json.dumps(state), encoding="utf-8")
     fake.signins, fake.built, fake.saved = [], [], []
 
-    def connect(base, fresh=False, remember=True, **kw):
+    def connect(base, fresh=False, remember=False, **kw):
         fake.signins.append((base, fresh, remember))
         return SIGNED_IN, {"id": 1, "name": "Test Professor"}
 
@@ -659,13 +661,15 @@ def test_missing_env_is_a_clean_exit_naming_the_env_path(course, monkeypatch):
 def test_live_run_signs_in_and_hands_the_session_to_the_client(course, monkeypatch, capsys):
     fake = _live(monkeypatch, course, FakeCanvas())
     assert deploy.main(["--week", "one_selfie"]) == 0
-    assert fake.signins == [("https://c.t", False, True)]       # saved session allowed
+    assert fake.signins == [("https://c.t", False, False)]      # nothing kept on disk
     (args, kw), = fake.built
     assert args == ("https://c.t", "42", SIGNED_IN) and callable(kw["reauth"])
-    # the session Canvas refreshed during the run is what gets saved for the next one
-    assert fake.saved == [("https://c.t", fake.cookies(), {"id": 1, "name": "Test Professor"})]
+    # the session Canvas refreshed during the run is what the program holds for
+    # the next one, in memory; no file is written
+    assert canvas_session.held("https://c.t") == fake.cookies() and fake.saved == []
+    assert canvas_session.signed_in_as("https://c.t") == "Test Professor"
     # a session that ends part-way is replaced by a fresh browser sign-in
-    assert kw["reauth"]() == SIGNED_IN and fake.signins[-1] == ("https://c.t", True, True)
+    assert kw["reauth"]() == SIGNED_IN and fake.signins[-1] == ("https://c.t", True, False)
     assert "sign in again" in capsys.readouterr().out
 
 
@@ -675,7 +679,7 @@ def test_old_env_address_name_still_works_and_token_is_flagged(course, monkeypat
     monkeypatch.setenv("CANVAS_API_URL", "https://c.t/")
     monkeypatch.setenv("CANVAS_API_TOKEN", "left-over")
     assert deploy.main(["--week", "one_selfie"]) == 0
-    assert fake.signins == [("https://c.t", False, True)]
+    assert fake.signins == [("https://c.t", False, False)]
     assert fake.built[0][0][:2] == ("https://c.t", "42")
     assert "left-over" not in repr(fake.built)                   # the token goes nowhere
     assert "CANVAS_API_TOKEN is no longer used" in capsys.readouterr().out
@@ -695,32 +699,55 @@ def test_pasted_course_link_is_cut_back_to_the_site(course, monkeypatch):
     fake = _live(monkeypatch, course, FakeCanvas())
     monkeypatch.setenv("CANVAS_URL", " https://c.t/courses/42/modules ")
     assert deploy.main(["--week", "one_selfie"]) == 0
-    assert fake.signins == [("https://c.t", False, True)]
+    assert fake.signins == [("https://c.t", False, False)]
 
 
 def test_sign_in_flag_alone_checks_the_course_and_deploys_nothing(course, monkeypatch, capsys):
     fake = _live(monkeypatch, course, FakeCanvas())
     assert deploy.main(["--sign-in"]) == 0
-    assert fake.signins == [("https://c.t", True, True)]        # always a fresh sign-in
-    assert fake.calls == [] and len(fake.saved) == 1
+    assert fake.signins == [("https://c.t", True, False)]       # always a fresh sign-in
+    assert fake.calls == [] and fake.saved == []
+    assert canvas_session.held("https://c.t") == fake.cookies()
     assert not (course / ".state.json").exists()
     out = capsys.readouterr().out
     assert "signed in; the course is: Critical Making (ENG6819-0W60)" in out
+    assert "this sign-in lasts until this program stops" in out
     assert "deploying to" not in out
 
 
 def test_sign_in_flag_with_a_deploy_forces_a_fresh_sign_in(course, monkeypatch):
     fake = _live(monkeypatch, course, FakeCanvas())
     assert deploy.main(["--week", "one_selfie", "--sign-in"]) == 0
-    assert fake.signins == [("https://c.t", True, True)] and fake.of("module")
+    assert fake.signins == [("https://c.t", True, False)] and fake.of("module")
 
 
-def test_no_save_session_keeps_the_session_off_disk(course, monkeypatch):
+@pytest.mark.parametrize("value", ["yes", "1", "TRUE", " on "])
+def test_stay_signed_in_in_env_is_what_saves_the_session(course, monkeypatch, capsys, value):
     fake = _live(monkeypatch, course, FakeCanvas())
-    assert deploy.main(["--week", "one_selfie", "--no-save-session"]) == 0
-    assert fake.signins == [("https://c.t", False, False)] and fake.saved == []
+    monkeypatch.setenv("CANVAS_STAY_SIGNED_IN", value)
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert fake.signins == [("https://c.t", False, True)]       # a saved session may be used
+    # the session Canvas refreshed during the run is what is saved for the next one
+    assert fake.saved == [("https://c.t", fake.cookies(), {"id": 1, "name": "Test Professor"}, None)]
     fake.built[0][1]["reauth"]()
-    assert fake.signins[-1] == ("https://c.t", True, False)
+    assert fake.signins[-1] == ("https://c.t", True, True)
+    assert deploy.main(["--sign-in"]) == 0
+    assert "lasts until this program stops" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["", "no", "0", "off", "maybe"])
+def test_anything_else_in_env_keeps_the_session_off_disk(course, monkeypatch, value):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    monkeypatch.setenv("CANVAS_STAY_SIGNED_IN", value)
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert fake.signins == [("https://c.t", False, False)] and fake.saved == []
+
+
+def test_the_old_no_save_session_flag_is_gone(course, monkeypatch):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    with pytest.raises(SystemExit):                             # not saving is how it works now
+        deploy.main(["--week", "one_selfie", "--no-save-session"])
+    assert fake.signins == []
 
 
 def test_sign_out_flag_needs_no_env_or_course(course, monkeypatch):
@@ -758,7 +785,8 @@ def test_sign_in_abandoned_midway_saves_state_and_exits_cleanly(course, monkeypa
     with pytest.raises(SystemExit, match="could not sign in to Canvas: sign-in timed out"):
         deploy.main(["--all"])
     assert _state(course)["exercises/one_selfie"]["discussion_id"]
-    assert len(fake.saved) == 1
+    # what was signed in is still held, for the run that tries again
+    assert canvas_session.held("https://c.t") == fake.cookies() and fake.saved == []
 
 
 def test_dropped_connection_midway_is_a_clean_exit(course, monkeypatch):

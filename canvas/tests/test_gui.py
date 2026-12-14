@@ -10,6 +10,7 @@ import urllib.request
 import pytest
 
 import browser_login
+import canvas_session
 import changes
 import deploy
 import gui
@@ -237,7 +238,7 @@ def test_entire_course_then_just_the_week_that_changed(page, course, live, signe
     assert not any(t.startswith("deployed: Week Two") for t in page.said(job))
     assert "Make a short comic." in live.pages["overview-making-exercise-two-comic"]["body"]
     assert live.pages["overview-week-one-introductions"] == before
-    assert len(signer) == 1                                 # the saved session carried on
+    assert len(signer) == 1                                 # the page was still signed in
     assert page.status()["advice"]["kind"] == "none"
 
     # the Canvas session is the server's business: it never went to the page
@@ -477,11 +478,46 @@ def test_sign_in_and_sign_out_from_the_page(page, live, signer, session_file):
     s = page.status()
     assert s["session"] == "Test Professor" and s["course"]["published"] is True
     assert s["course"]["code"] == "ENG6819-0W60" and not live.modules
-    assert session_file.exists()
+    assert s["stay_signed_in"] is False and not session_file.exists()   # in memory, no more
     page.call("/api/sign-out", {})
     job = page.wait()
     assert job["state"] == "done" and live.logouts == 1 and not session_file.exists()
     assert page.status()["session"] is None
+
+
+def test_the_page_stays_signed_in_between_launches_only_if_env_asks(page, course, live, signer,
+                                                                   session_file, monkeypatch):
+    from dotenv import load_dotenv
+    monkeypatch.setattr(deploy, "load_dotenv", load_dotenv)       # the real one, and a real .env
+    monkeypatch.delenv("CANVAS_URL")
+    monkeypatch.delenv("CANVAS_COURSE_ID")
+    env = course / ".env"
+    plain = f"CANVAS_URL={live.canvas_base}\nCANVAS_COURSE_ID=42\n"
+    env.write_text(plain, encoding="utf-8")
+    page.call("/api/sign-in", {})
+    assert page.wait()["state"] == "done"
+    assert page.status()["session"] == "Test Professor"
+    canvas_session._HELD.clear()                 # the page is shut down and started again
+    assert page.status()["session"] is None and not session_file.exists()
+
+    # the line is added to .env while the page is open: the next sign-in is saved
+    env.write_text(plain + "CANVAS_STAY_SIGNED_IN=yes\n", encoding="utf-8")
+    assert page.status()["stay_signed_in"] is True
+    page.call("/api/sign-in", {})
+    assert page.wait()["state"] == "done"
+    assert session_file.exists() and len(signer) == 2
+    canvas_session._HELD.clear()
+    assert page.status()["session"] == "Test Professor"    # from the saved copy
+    code, _ = page.run(units=["exercises/one_selfie"], publish=False)
+    assert code == 200 and page.wait()["state"] == "done" and len(signer) == 2
+
+    # and taken out again: the saved copy goes with the next run; the page stays signed in
+    env.write_text(plain, encoding="utf-8")
+    s = page.status()
+    assert s["stay_signed_in"] is False and s["session"] == "Test Professor"
+    code, _ = page.run(units=["exercises/two_comic"], publish=False)
+    assert code == 200 and page.wait()["state"] == "done"
+    assert not session_file.exists() and len(signer) == 2
 
 
 def test_taking_canvas_as_current_starts_the_record_without_sending(page, course, live, signer):

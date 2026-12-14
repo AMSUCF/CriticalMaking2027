@@ -106,6 +106,19 @@ def add_deliveries(n: int) -> None:
     _save(data)
 
 
+def stay_signed_in() -> bool:
+    """Whether the Canvas sign-in is kept on this computer between runs.
+    Off unless it has been asked for: the sign-in then lasts only as long as
+    the program is running."""
+    return _settings().get("stay_signed_in") is True
+
+
+def set_stay_signed_in(on: bool) -> None:
+    data = _settings()
+    data["stay_signed_in"] = bool(on)
+    _save(data)
+
+
 def slug(title: str) -> str:
     """A folder name made from a course title."""
     name = re.sub(r"[^a-z0-9]+", "-", str(title).lower()).strip("-")

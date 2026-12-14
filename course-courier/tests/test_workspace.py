@@ -42,6 +42,18 @@ def test_opening_a_course_is_remembered(home, tmp_path):
     assert [r["sample"] for r in workspace.known()] == [True, False]
 
 
+def test_staying_signed_in_is_off_until_asked_for(home):
+    assert workspace.stay_signed_in() is False
+    workspace.set_stay_signed_in(True)
+    assert workspace.stay_signed_in() is True
+    workspace.open_course(workspace.new_from_sample("Baskets"))   # other settings leave it be
+    assert workspace.stay_signed_in() is True
+    workspace.set_stay_signed_in(False)
+    assert workspace.stay_signed_in() is False
+    (home / workspace.SETTINGS).write_text('{"stay_signed_in": "yes"}', encoding="utf-8")
+    assert workspace.stay_signed_in() is False                    # only a plain true counts
+
+
 def test_a_course_folder_can_live_anywhere(home, tmp_path):
     elsewhere = tmp_path / "Dropbox" / "my course"
     elsewhere.mkdir(parents=True)

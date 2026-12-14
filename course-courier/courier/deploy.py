@@ -84,11 +84,13 @@ def explain(e: Exception) -> str:
         f": {hint}" if hint else "")
 
 
-def connect(root, fresh: bool = False, remember: bool = True,
+def connect(root, fresh: bool = False, remember: bool = False,
             doing: str = "sending to", expect=None):
-    """Sign in to Canvas (or pick up the saved session) and open the course
-    this folder is connected to. Returns (client, course number, Canvas
-    address, save_session, Canvas's own record of the course)."""
+    """Sign in to Canvas (or carry on with the session this run already
+    holds) and open the course this folder is connected to. remember: also
+    keep the sign-in on disk between runs (canvas_session.py). Returns
+    (client, course number, Canvas address, save_session, Canvas's own
+    record of the course)."""
     conn = store.connection(root)
     if conn is None:
         raise SystemExit(NOT_CONNECTED)
@@ -109,8 +111,9 @@ def connect(root, fresh: bool = False, remember: bool = True,
     client = CanvasClient(base, course_id, cookies, reauth=reauth)
 
     def save_session():
-        if remember:
-            canvas_session.save(base, client.cookies(), user)
+        # Canvas renews its cookies as it goes: keep the newest for this run
+        # (and on disk, but only when asked to remember)
+        canvas_session.keep(base, client.cookies(), user, remember)
 
     try:
         info = client.course_info()
@@ -634,12 +637,13 @@ def _write_previews(root: Path, units: list[dict]) -> Path:
 
 def send(root, units=None, everything: bool = False, publish: bool = False,
          force: bool = False, dry_run: bool = False, fresh_sign_in: bool = False,
-         remember: bool = True) -> int:
+         remember: bool = False) -> int:
     """Send the course in `root` to the Canvas course it is connected to.
 
     units: names of what to send (a module's folder name, syllabus, loose,
     settings); or everything=True. publish / force: see the top of this
     file. dry_run: sign in to nothing and send nothing; say what would go.
+    remember: also keep the Canvas sign-in on disk for later runs.
 
     Prints as it goes. Returns 0 if it sent something (or, for a dry run,
     could have), 1 if there was nothing it was allowed to send. Raises
@@ -797,7 +801,7 @@ def send(root, units=None, everything: bool = False, publish: bool = False,
     return 0 if sent else 1
 
 
-def check_connection(root, fresh: bool = True, remember: bool = True) -> dict:
+def check_connection(root, fresh: bool = True, remember: bool = False) -> dict:
     """Sign in and open the course, to see that the connection works before
     anything is sent. Returns Canvas's record of the course."""
     client, course_id, base, save_session, info = connect(

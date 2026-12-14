@@ -19,12 +19,16 @@ BEFORE_TERM = (2026, 12, 1, 12, 0)
 
 @pytest.fixture(autouse=True)
 def session_file(tmp_path, monkeypatch):
-    """Where a test's saved sign-in goes: never the real .session.json."""
+    """Where a test's saved sign-in would go: never the real .session.json.
+    And no test starts, or leaves the next one, signed in: the sign-in a run
+    holds in memory is emptied on both sides."""
     from courier import canvas_session
     path = tmp_path / "saved-session" / ".session.json"
     path.parent.mkdir()
     monkeypatch.setattr(canvas_session, "SESSION_FILE", path)
-    return path
+    canvas_session._HELD.clear()
+    yield path
+    canvas_session._HELD.clear()
 
 
 @pytest.fixture(autouse=True)

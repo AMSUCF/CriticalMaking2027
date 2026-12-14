@@ -8,7 +8,7 @@ import urllib.request
 
 import pytest
 
-from courier import browser_login, gui, store, workspace
+from courier import browser_login, canvas_session, gui, store, workspace
 
 WEEK1 = "module:week-1-reeds"
 ALL = ["module:start-here", WEEK1, "module:week-2-patterns", "module:spring-break",
@@ -221,7 +221,7 @@ def test_a_course_yml_that_cannot_be_read(page, home):
     assert page.call("/api/unit?id=syllabus")[0] == 409
 
 
-def test_sending_everything_then_one_change(page, connected, home):
+def test_sending_everything_then_one_change(page, connected, home, session_file):
     job = page.run(all=True, publish=False)
     assert job["state"] == "done", page.said(job)
     assert (job["done"], job["total"], job["what"]) == (8, 8, "the entire course")
@@ -251,7 +251,8 @@ def test_sending_everything_then_one_change(page, connected, home):
     job = page.run(units=[WEEK1], publish=False)
     assert job["state"] == "done" and job["what"] == "Week 1: Reeds and Rivers"
     assert connected.assignment_named("First Weave")["points_possible"] == 25
-    assert connected.sign_ins == [connected.canvas_base]          # the saved session did
+    assert connected.sign_ins == [connected.canvas_base]          # the page was still signed in
+    assert not session_file.exists()                              # and wrote the sign-in nowhere
     assert page.status()["advice"]["kind"] == "none"
     assert page.status()["deliveries"] == 9
 
@@ -353,6 +354,7 @@ def test_one_thing_at_a_time_and_it_can_be_stopped(page, connected, monkeypatch)
     assert waiting.wait(10)
     for path, body in (("/api/run", {"all": True, "publish": False}), ("/api/sign-out", {}),
                        ("/api/quit", {}), ("/api/new", {"title": "X"}),
+                       ("/api/stay-signed-in", {"on": True}),
                        ("/api/connect", {"link": connected.link}),
                        ("/api/assume", {"publish": False})):
         assert page.call(path, body)[0] == 409, path
@@ -375,14 +377,63 @@ def test_taking_canvas_at_its_word(page, connected, home):
 
 
 def test_signing_in_and_out_and_the_session_stays_put(page, connected, session_file):
+    assert page.status()["stay_signed_in"] is False               # nobody has asked for it
     assert page.call("/api/sign-in", {})[0] == 200
     job = page.wait()
     assert job["state"] == "done" and job["kind"] == "sign"
     assert page.status()["session"] == "Test Professor"
-    assert session_file.exists()
+    assert not session_file.exists()                              # in the program's memory only
     assert page.call("/api/sign-out", {})[0] == 200
     page.wait()
     assert page.status()["session"] is None and not session_file.exists()
+    assert connected.logouts == 1 and connected.sessions == set()
+    # nothing the page was ever told holds the session
+    secrets_ = [c["value"] for c in connected.browser_cookies()] + [connected.csrf]
+    for text in page.seen:
+        for secret in secrets_:
+            assert secret not in text
+
+
+def test_stay_signed_in_is_the_only_thing_that_saves_the_sign_in(page, connected, home,
+                                                                session_file):
+    for bad in ({}, {"on": "yes"}, {"on": 1}):
+        assert page.call("/api/stay-signed-in", bad)[0] == 400
+    assert page.status()["stay_signed_in"] is False
+
+    # ticked while signed in: the sign-in the page holds is saved there and then
+    page.call("/api/sign-in", {})
+    page.wait()
+    assert page.call("/api/stay-signed-in", {"on": True}) == (200, {"stay_signed_in": True})
+    assert page.status()["stay_signed_in"] is True and session_file.exists()
+    assert canvas_session.load(connected.canvas_base) == canvas_session.held(
+        connected.canvas_base)
+
+    # a send keeps it up to date, and needs no new sign-in
+    assert page.run(units=[WEEK1], publish=False)["state"] == "done"
+    assert session_file.exists() and connected.sign_ins == [connected.canvas_base]
+
+    # the program stops and starts: the saved sign-in is what the page goes on
+    canvas_session._HELD.clear()
+    assert page.status()["session"] == "Test Professor"
+    assert page.run(units=[WEEK1], publish=False)["state"] == "done"
+    assert connected.sign_ins == [connected.canvas_base]
+
+    # unticked: the file goes at once; the page itself stays signed in until it shuts down
+    assert page.call("/api/stay-signed-in", {"on": False}) == (200, {"stay_signed_in": False})
+    assert not session_file.exists()
+    s = page.status()
+    assert s["stay_signed_in"] is False and s["session"] == "Test Professor"
+    assert page.run(units=[WEEK1], publish=False)["state"] == "done"
+    assert not session_file.exists() and connected.sign_ins == [connected.canvas_base]
+    canvas_session._HELD.clear()                                  # shut down: nothing is left
+    assert page.status()["session"] is None
+
+    # ticked before signing in: the next sign-in is the one that is saved
+    page.call("/api/stay-signed-in", {"on": True})
+    assert not session_file.exists()
+    page.call("/api/sign-in", {})
+    page.wait()
+    assert session_file.exists() and len(connected.sign_ins) == 2
     # nothing the page was ever told holds the session
     secrets_ = [c["value"] for c in connected.browser_cookies()] + [connected.csrf]
     for text in page.seen:

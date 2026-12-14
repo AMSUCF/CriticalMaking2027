@@ -478,7 +478,10 @@ function renderConn() {
   c.className = 'conn' + (S.session ? ' in' : '');
   c.append(h('span', { class: 'dot', 'aria-hidden': 'true' }));
   if (S.session) {
-    c.append(h('span', null, h('b', null, S.course.canvas), ' · signed in as ', h('b', null, S.session)),
+    const kept = S.stay_signed_in
+      ? 'Kept in canvas/.session.json until you sign out (CANVAS_STAY_SIGNED_IN in canvas/.env).'
+      : 'Held only while Update Canvas is running. Nothing about your sign-in is kept on this computer.';
+    c.append(h('span', { title: kept }, h('b', null, S.course.canvas), ' · signed in as ', h('b', null, S.session)),
       h('button', { type: 'button', disabled: running(), onclick: signOut }, 'Sign out'));
   } else {
     c.append(h('span', null, h('b', null, S.course.canvas), ' · not signed in'),

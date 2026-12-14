@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from courier import browser_login, gui, store
+from courier import browser_login, gui, store, workspace
 from tests.test_gui import Page, canvas, edit, page  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.real_browser
@@ -160,6 +160,27 @@ def test_connect_send_edit_and_send_again(page, canvas, home, tab):
     tab.click("#confirm .btn.primary")                        # Draft is remembered
     tab.says("Canvas is up to date.")
     assert canvas.assignment_named("First Weave")["points_possible"] == 25
+
+
+def test_the_stay_signed_in_box(page, canvas, home, tab, session_file):
+    store.connect(home / "sample-course", canvas.link)
+    side = "document.querySelector('#side').textContent"
+    box = "document.querySelector('#side .stay input')"
+    tab.go(gui.app_url(page.app))
+    tab.wait(f"{side}.includes('Not signed in to')")
+    assert tab.js(f"{box}.checked") is False                  # off until it is asked for
+    tab.click("#side .stack .btn")                            # Sign in to Canvas
+    tab.wait(f"{side}.includes('Signed in to') && !{box}.disabled")
+    assert not session_file.exists()                          # held by the program, no more
+
+    tab.click("#side .stay input")
+    tab.wait(f"{box}.checked && {side}.includes('kept in a file on this computer')")
+    assert session_file.exists() and workspace.stay_signed_in() is True
+
+    tab.click("#side .stay input")
+    tab.wait(f"!{box}.checked && {side}.includes('nothing about your sign-in is kept')")
+    assert not session_file.exists() and workspace.stay_signed_in() is False
+    assert tab.js(f"{side}.includes('Signed in to')") is True   # until the page shuts down
 
 
 def test_importing_through_the_page(page, home, tab, tmp_path):

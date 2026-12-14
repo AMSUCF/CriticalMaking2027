@@ -7,7 +7,6 @@ person. They are skipped when no browser is found; set CANVAS_BROWSER to
 the path of one that isn't found by itself.
 """
 import glob
-import json
 import os
 import subprocess
 import sys
@@ -202,13 +201,12 @@ def test_deploy_end_to_end_with_a_real_sign_in(browser, course, live, session_fi
     assert live.item_refs("Week Two: Selfie")[:2] == [
         ("Page", "week-two-readings-interview"),
         ("Page", "overview-making-exercise-one-selfie")]
-    saved = json.loads(session_file.read_text(encoding="utf-8"))
-    assert saved["canvas"] == live.canvas_base and saved["user"]["name"] == "Test Professor"
+    assert not session_file.exists()                    # the sign-in is written nowhere
 
-    # a second run goes in on the saved session: no window
+    # a second run in the same program goes in on the session it holds: no window
     assert deploy.main(["--week", "two_comic", "--publish"]) == 0
     assert live.logins == 1 and len(browser) == 1
-    assert "using the saved Canvas session" in capsys.readouterr().out
+    assert "still signed in to Canvas" in capsys.readouterr().out
 
     # Canvas ends the session during a later run: a window opens, the run goes on
     live.expire_at_call = live.calls + 12

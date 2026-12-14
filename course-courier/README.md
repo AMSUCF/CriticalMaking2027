@@ -8,7 +8,8 @@ one module, just what changed, or the entire course. It can also turn a
 course that is already in Canvas into such a folder.
 
 No API token: you sign in to Canvas in an ordinary browser window, and the
-tool works as you for as long as that sign-in lasts.
+tool works as you while it is running. The sign-in is held in memory only
+and written nowhere, unless you tick **Stay signed in**.
 
 ## Start
 
@@ -92,6 +93,8 @@ Nothing in the tests touches the network or a real course.
 Never commit, share or print:
 
 - `.session.json`: your Canvas session, as good as a password while it lasts.
+  It exists only while **Stay signed in** is ticked (it is off unless you
+  turn it on); otherwise the sign-in is never written to disk.
 - `.courier/` inside a course folder: the tool's notes on what it has sent.
 
 Both are in `.gitignore`.

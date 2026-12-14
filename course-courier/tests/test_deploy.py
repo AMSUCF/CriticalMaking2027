@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from courier import changes, deploy, store
+from courier import canvas_session, changes, deploy, store
 
 WEEK1 = "Week 1: Reeds and Rivers"
 
@@ -99,11 +99,42 @@ def test_links_point_at_the_real_things(course, live, signer):
     assert 'href="/courses/42/grades"' in live.course["syllabus_body"]
 
 
-def test_the_session_goes_to_canvas_and_nowhere_else(course, live, signer):
+def test_the_session_goes_to_canvas_and_nowhere_else(course, live, signer, session_file):
     deploy.send(course, everything=True)
     assert live.storage_uploads == 3 and live.storage_leaks == 0
     assert live.csrf_rejected == 0 and live.csrf_ok > 20
     assert all(a and a.startswith("CourseCourier/") for a in live.user_agents)
+    # not onto this computer's disk either: it is held for this run, no more
+    assert not session_file.exists()
+    held = {c["value"] for c in canvas_session.held(live.canvas_base)}
+    for path in list(course.rglob("*")) + list(session_file.parent.rglob("*")):
+        if path.is_file():
+            data = path.read_bytes()
+            assert not any(v.encode() in data for v in held), path
+
+
+def test_one_sign_in_serves_every_send_of_a_run(course, live, signer, session_file, capsys):
+    deploy.send(course, units=["week-1-reeds"])
+    deploy.send(course, units=["week-2-patterns"])
+    assert len(signer) == 1 and not session_file.exists()
+    assert "still signed in to Canvas (Test Professor)" in capsys.readouterr().out
+    canvas_session._HELD.clear()                    # the program stops; a new run begins
+    deploy.send(course, units=["week-1-reeds"])
+    assert len(signer) == 2
+
+
+def test_asked_to_remember_the_sign_in_is_saved_for_the_next_run(course, live, signer,
+                                                                session_file, capsys):
+    deploy.send(course, units=["week-1-reeds"], remember=True)
+    assert canvas_session.load(live.canvas_base) == canvas_session.held(live.canvas_base)
+    canvas_session._HELD.clear()
+    deploy.send(course, units=["week-2-patterns"], remember=True)
+    assert len(signer) == 1
+    assert "using the saved Canvas session" in capsys.readouterr().out
+    # and a run that was not asked to remember clears it away
+    canvas_session._HELD.clear()
+    deploy.send(course, units=["week-1-reeds"])
+    assert len(signer) == 2 and not session_file.exists()
 
 
 def test_a_rubric_with_its_ratings(course, live, signer):

@@ -38,7 +38,9 @@ CANVAS_COURSE_ID=000000
 ```
 
 `CANVAS_COURSE_ID` is the number in the course URL. Neither value is a
-secret. A `.env` from before the change still works (it calls the address
+secret. (An optional third line, `CANVAS_STAY_SIGNED_IN=yes`, keeps you
+signed in between runs: see [Signing in](#signing-in). Without it, nothing
+about your sign-in is written to disk.) A `.env` from before the change still works (it calls the address
 `CANVAS_API_URL`); delete its `CANVAS_API_TOKEN` line, which nothing reads,
 and delete the token itself in Webcourses (**Account → Settings → Approved
 Integrations**) if it is still listed there.
@@ -176,8 +178,9 @@ longer sent**: it stays in Canvas as it was until you remove it there.
   its address and launch key. It is deleted on closing.
 - The page is served to this computer only (`127.0.0.1`), on a port chosen at
   start-up, and answers only to the address it opened, which carries a key
-  made for that launch. The saved Canvas session stays in the program: the
-  page is told the name you are signed in as, nothing else.
+  made for that launch. The Canvas session stays in the program, in memory
+  (see [Signing in](#signing-in)): the page is told the name you are signed
+  in as, nothing else.
 - The page's fonts come from Google Fonts, as the course site's do; without a
   connection it falls back to the system's.
 
@@ -204,22 +207,38 @@ live run (anything without `--dry-run`) signs in like this:
    send. The cookies only ever go to the Canvas site, never to the
    file-storage host during uploads.
 
-The signed-in session is saved in `canvas/.session.json`, so the usual run of
-dry run → deploy → review → `--publish` asks you to sign in once. When Canvas
-ends the session, the next run opens the window again; if that happens in the
-middle of a run, the window opens then, and the run carries on afterwards.
+**The sign-in is not saved.** The session is held in the running program's
+memory and written nowhere:
 
-**`canvas/.session.json` is a signed-in session: whoever holds it is you, in
-Canvas, until it ends.** It is gitignored. Never commit it or share it.
+- The **Update Canvas page** asks you to sign in once each time you start
+  it. It stays signed in, for as many updates as you like, until you **Shut
+  down** (or press **Sign out**).
+- A **`deploy.py` command** is its own short run of the program, so each
+  live one opens the sign-in window: in the usual order of dry run → deploy
+  → review → `--publish`, that is twice (a dry run never signs in).
+
+When Canvas itself ends the session, the next run opens the window again; if
+that happens in the middle of a run, the window opens then, and the run
+carries on afterwards.
+
+**To stay signed in between runs**, on a computer that is yours alone, add
+this line to `canvas/.env`:
+
+```
+CANVAS_STAY_SIGNED_IN=yes
+```
+
+The session is then also kept in `canvas/.session.json`, and later runs pick
+it up until Canvas ends it. **That file is a signed-in session: whoever holds
+it is you, in Canvas, until it ends.** It is gitignored. Never commit it or
+share it. Take the line out again and the next run deletes the file.
 
 - `deploy.py --sign-in` on its own signs in and prints the course name: a
   quick check of the address, the course id and your access. With `--all` or
   `--week` it forces a fresh sign-in first.
-- `deploy.py --sign-out` signs out of Canvas and deletes the saved session.
-  Canvas treats it as it does its own Logout button, so expect to be signed
-  out in your browser too.
-- `--no-save-session` keeps the session in memory for that run only, and
-  reads and writes no file.
+- `deploy.py --sign-out` signs out of Canvas and deletes the saved session,
+  if there is one. Canvas treats it as it does its own Logout button, so
+  expect to be signed out in your browser too.
 
 You need Chrome, Edge or Brave. If yours isn't found, set `CANVAS_BROWSER` to
 the path of its program file.
@@ -237,9 +256,8 @@ the path of its program file.
 | `--publish` | Create/update everything as **published** (default: unpublished). |
 | `--force` | Also redeploy modules (and Activity Verification, and break modules) that have already opened. Without it, live content is frozen (below). |
 | `--simple-syllabus` | Write `preview/simple_syllabus.html`: `index.md` split into `## ` sections for pasting into Simple Syllabus. |
-| `--sign-in` | Sign in through a new browser window even if the saved session is still good. Alone: sign in, name the course, deploy nothing. |
-| `--sign-out` | Sign out of Canvas (everywhere) and delete `.session.json`. |
-| `--no-save-session` | Don't read or write `.session.json`: sign in for this run only. |
+| `--sign-in` | Sign in through a new browser window even if a session is still good. Alone: sign in, name the course, deploy nothing. |
+| `--sign-out` | Sign out of Canvas (everywhere) and delete `.session.json`, if `CANVAS_STAY_SIGNED_IN` made one. |
 
 `--week`, `--syllabus`, `--breaks` and `--course-image` combine, which is how
 the Update Canvas page sends "these four parts" in one run:
@@ -447,8 +465,9 @@ run that fails or is stopped part-way keeps what it did. Without it, every upser
 title, so deleting it is safe but re-uploads all media (the file hashes are
 lost) — back it up rather than delete it.
 
-`canvas/.session.json` (also gitignored) is separate: it holds only the
-saved sign-in, and deleting it just means signing in again.
+`canvas/.session.json` (also gitignored) is separate, and exists only if
+`.env` says `CANVAS_STAY_SIGNED_IN=yes`: it holds only the saved sign-in, and
+deleting it just means signing in again.
 
 `canvas/.deployed.json` (also gitignored) is the record the Update Canvas
 page compares against: what each live deploy sent, per week. See
@@ -505,8 +524,12 @@ its own fake Canvas.
 - **401 reading the course** — the account you signed in with can't open that
   course: check `CANVAS_COURSE_ID`, or `--sign-in` as its instructor.
 - **404** — wrong `CANVAS_COURSE_ID`.
-- **422 "Invalid Authenticity Token"** — the saved session has gone stale in
-  a way Canvas didn't report as signed out: `--sign-in` for a fresh one.
+- **422 "Invalid Authenticity Token"** — the session has gone stale in a way
+  Canvas didn't report as signed out: `--sign-in` (on the page, **Sign out**
+  and sign in again) for a fresh one.
+- **It asks me to sign in every time I start it** — as intended: the sign-in
+  is not kept on this computer. `CANVAS_STAY_SIGNED_IN=yes` in `.env` changes
+  that ([Signing in](#signing-in)).
 - **Failed part-way** — rerun; every write is an idempotent upsert.
 - **"[kept] … is not on this computer; the copy already in Canvas stays"** —
   a video, caption or PDF that was uploaded before is missing from
