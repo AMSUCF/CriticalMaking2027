@@ -57,7 +57,10 @@ live run (anything without `--dry-run`) signs in like this:
    you, and your password never passes through the deployer.
 2. When Canvas shows you as signed in, the deployer reads that window's
    Canvas cookies through the browser's DevTools interface (the one
-   Playwright uses), closes the window and deletes the profile.
+   Playwright uses), closes the window and deletes the profile. It takes
+   only the Canvas site's own cookies: not the sign-in pages', and not any
+   set for all of `ucf.edu`. While the window is open, that interface
+   listens on this computer only (`127.0.0.1`).
 3. Every request then carries those cookies and, for anything that changes
    the course, the CSRF header Canvas requires: what Canvas's own pages
    send. The cookies only ever go to the Canvas site, never to the
@@ -75,6 +78,8 @@ Canvas, until it ends.** It is gitignored. Never commit it or share it.
   quick check of the address, the course id and your access. With `--all` or
   `--week` it forces a fresh sign-in first.
 - `deploy.py --sign-out` signs out of Canvas and deletes the saved session.
+  Canvas treats it as it does its own Logout button, so expect to be signed
+  out in your browser too.
 - `--no-save-session` keeps the session in memory for that run only, and
   reads and writes no file.
 
@@ -92,7 +97,7 @@ the path of its program file.
 | `--force` | Also redeploy modules (and Activity Verification, and break modules) that have already opened. Without it, live content is frozen (below). |
 | `--simple-syllabus` | Write `preview/simple_syllabus.html`: `index.md` split into `## ` sections for pasting into Simple Syllabus. |
 | `--sign-in` | Sign in through a new browser window even if the saved session is still good. Alone: sign in, name the course, deploy nothing. |
-| `--sign-out` | Sign out of Canvas and delete `.session.json`. |
+| `--sign-out` | Sign out of Canvas (everywhere) and delete `.session.json`. |
 | `--no-save-session` | Don't read or write `.session.json`: sign in for this run only. |
 
 ## What gets deployed
@@ -322,6 +327,12 @@ its own fake Canvas.
 - **The window is open but the run doesn't move on** — it waits (up to 20
   minutes) until that window is signed in to Webcourses; finish there, as far
   as the Dashboard. Closing the window ends the run.
+- **"this program can't reach webcourses.ucf.edu to check the sign-in"** —
+  the browser got through but Python didn't; the message ends with the
+  reason. On a network that inspects secure traffic it is usually a
+  certificate Python doesn't trust: try another network or the VPN.
+- **"didn't open for signing in"** — a managed computer may not let another
+  program drive its browser. Point `CANVAS_BROWSER` at a different one.
 - **401 reading the course** — the account you signed in with can't open that
   course: check `CANVAS_COURSE_ID`, or `--sign-in` as its instructor.
 - **404** — wrong `CANVAS_COURSE_ID`.

@@ -513,7 +513,8 @@ def test_cookies_only_go_back_to_the_site_that_set_them():
     s = requests.Session()
     canvas_client.set_cookies(s, cookies() + [
         {"name": "sso", "value": "x", "domain": ".ucf.edu", "path": "/", "secure": True},
-        {"name": "old", "value": "x", "domain": "canvas.test", "path": "/", "expires": 1}])
+        {"name": "old", "value": "x", "domain": "canvas.test", "path": "/", "expires": 1},
+        {"name": "nowhere", "value": "x", "path": "/"}])      # names no site: left out
 
     def sent(url):
         return s.prepare_request(requests.Request("GET", url)).headers.get("Cookie", "")
@@ -526,8 +527,47 @@ def test_cookies_only_go_back_to_the_site_that_set_them():
     back = canvas_client.cookie_list(s)
     assert {"name": "canvas_session", "value": "s1", "domain": "canvas.test", "path": "/",
             "secure": True, "httpOnly": True, "expires": None} in back
+    assert "nowhere" not in {c["name"] for c in back}
     assert canvas_client.csrf_token(back, "canvas.test") == CSRF
     assert canvas_client.csrf_token(back, "elsewhere.test") is None
-    assert canvas_client.cookie_is_for("webcourses.ucf.edu", {"domain": ".ucf.edu"})
-    assert not canvas_client.cookie_is_for("ucf.edu.evil.test", {"domain": ".ucf.edu"})
-    assert not canvas_client.cookie_is_for("webcourses.ucf.edu", {"domain": ""})
+    # a new session replaces the old one whole
+    canvas_client.set_cookies(s, cookies("s2")[:1])
+    assert sent(f"{API}/x") == "canvas_session=s2" and sent("https://my.ucf.edu/") == ""
+
+
+def test_only_the_canvas_sites_own_cookies_count_as_the_session():
+    own = canvas_client.is_canvas_cookie
+    assert own("webcourses.ucf.edu", {"domain": "webcourses.ucf.edu"})
+    assert own("webcourses.ucf.edu", {"domain": ".webcourses.ucf.edu"})
+    assert not own("webcourses.ucf.edu", {"domain": ".ucf.edu"})       # the whole university
+    assert not own("webcourses.ucf.edu", {"domain": "x.webcourses.ucf.edu"})
+    assert not own("ucf.edu.evil.test", {"domain": ".ucf.edu"})
+    assert not own("webcourses.ucf.edu", {"domain": ""}) and not own("webcourses.ucf.edu", {})
+    # a cookie another host set along the way is not saved with the session
+    c = c42()
+    c.s.cookies.set("tracker", "x", domain="elsewhere.test", path="/")
+    c.s.cookies.set("wide", "x", domain=".test", path="/")
+    assert {x["name"] for x in c.cookies()} == {"canvas_session", "_csrf_token"}
+
+
+@responses.activate
+def test_every_call_has_a_timeout():
+    responses.get(COURSE, json={"name": "N"})
+    responses.put(COURSE, json={"id": 42})
+    c = c42()
+    c.course_info()
+    c.set_course_image(55)
+    assert [call.request.req_kwargs["timeout"] for call in responses.calls] == [
+        canvas_client.TIMEOUT, canvas_client.TIMEOUT]
+
+
+@responses.activate
+def test_web_page_in_place_of_a_list_or_a_page_is_the_same_clear_error():
+    # reads that don't go through _call: a paged list, a page body
+    responses.get(f"{COURSE}/modules", body="<html>Log in</html>", content_type="text/html")
+    responses.get(f"{COURSE}/pages/syllabus", body="", content_type="text/html")
+    c = c42()
+    for call in (lambda: c.upsert_module("M"), lambda: c.get_page_body("syllabus")):
+        with pytest.raises(requests.HTTPError, match="sign-in page") as e:
+            call()
+        assert isinstance(e.value, requests.RequestException)      # what deploy.py catches

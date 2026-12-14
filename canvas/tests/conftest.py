@@ -25,6 +25,16 @@ def make_media(canvas: Path) -> None:
             p.write_bytes(data)
 
 
+@pytest.fixture(autouse=True)
+def session_file(tmp_path, monkeypatch):
+    """Where a test's saved sign-in goes: never the real canvas/.session.json."""
+    import canvas_session
+    path = tmp_path / "saved-session" / ".session.json"
+    path.parent.mkdir()
+    monkeypatch.setattr(canvas_session, "SESSION_FILE", path)
+    return path
+
+
 @pytest.fixture
 def course(tmp_path, monkeypatch):
     """A copy of tests/fixtures/course with media; cwd is its canvas/ dir,
@@ -42,8 +52,8 @@ def course(tmp_path, monkeypatch):
 
 @pytest.fixture
 def mock_canvas(monkeypatch):
-    """A fake Canvas (tests/mock_canvas.py) on 127.0.0.1, its storage host
-    on localhost, and no proxy in between."""
+    """A fake Canvas (tests/mock_canvas.py) and its storage host, both on
+    127.0.0.1, and no proxy in between."""
     from tests import mock_canvas as mc
     for k in ("NO_PROXY", "no_proxy"):
         monkeypatch.setenv(k, "127.0.0.1,localhost")

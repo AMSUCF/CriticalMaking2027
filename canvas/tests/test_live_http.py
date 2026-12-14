@@ -36,7 +36,8 @@ def test_full_deploy_on_a_signed_in_session(course, live, signer, capsys):
     # every change carried Canvas's CSRF value; every read came back guarded
     assert live.csrf_ok > 40 and live.csrf_rejected == 0 and live.guarded > 40
     assert all(ua.startswith("CanvasCourseDeployer/") for ua in live.user_agents)
-    # uploads went to the storage host without the session
+    # uploads went to the storage server without the session, though it is
+    # one the session's cookie jar would have handed everything to
     assert live.storage_uploads == 4 and live.storage_leaks == 0
     st = _state(course)
     by_name = {f["display_name"]: f for f in live.files.values()}
@@ -128,20 +129,22 @@ def test_session_ending_midway_signs_in_again_and_finishes(course, live, signer,
     assert len(signer) == 2
 
 
-def test_sign_in_then_sign_out(course, live, signer, capsys):
+def test_sign_in_then_sign_out(course, live, signer, session_file, monkeypatch, capsys):
     assert deploy.main(["--sign-in"]) == 0
     assert "signed in; the course is: Critical Making (ENG6819-0W60)" in capsys.readouterr().out
-    assert (course / ".session.json").exists() and not live.modules
+    assert session_file.exists() and not live.modules
+    monkeypatch.chdir(course.parent)             # not canvas/: the session is still found
     assert deploy.main(["--sign-out"]) == 0
-    assert not (course / ".session.json").exists()
+    monkeypatch.chdir(course)
+    assert not session_file.exists()
     assert live.sessions == set() and live.logouts == 1
     assert deploy.main(["--week", "one_selfie"]) == 0
     assert len(signer) == 2                                      # had to sign in again
 
 
-def test_no_save_session_leaves_nothing_on_disk(course, live, signer):
+def test_no_save_session_leaves_nothing_on_disk(course, live, signer, session_file):
     assert deploy.main(["--week", "one_selfie", "--no-save-session"]) == 0
-    assert not (course / ".session.json").exists()
+    assert not session_file.exists()
     assert live.module_named("Week Two: Selfie")
 
 

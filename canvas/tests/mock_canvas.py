@@ -7,8 +7,10 @@ Canvas the deployer uses, the way Canvas treats a signed-in browser session:
 - the CSRF header required on every request that changes something
 - the `while(1);` guard in front of JSON sent to a signed-in session
 - paged lists (two per page) with a Link header
-- uploads that go to a *different host*, which must never be sent the
-  Canvas session
+- uploads that go to a separate storage server, which must never be sent
+  the Canvas session. It shares Canvas's address (another port), so a cookie
+  jar would hand it the session: only a request made without the session
+  passes
 """
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ class World:
         self.sessions = set()
         self.csrf = "csrf+token/with=odd&chars"
         self.auto_login = True
+        self.late_csrf = False        # the CSRF cookie only arrives on the Dashboard
         self.logins = self.logouts = 0
         self.csrf_ok = self.csrf_rejected = 0
         self.guarded = 0              # JSON answers sent with the while(1); guard
@@ -182,15 +185,20 @@ def make_handlers(world: World):
             path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
             method = self.command
             if path in ("/", "/login") and method == "GET":
+                csrf = urllib.parse.quote(world.csrf, safe="")
                 if self._session():
-                    return self._send(200, b"<h1>Dashboard</h1>", "text/html; charset=utf-8")
+                    late = (f"<script>setTimeout(() => {{ document.cookie = "
+                            f"'_csrf_token={csrf}; path=/' }}, 1500)</script>"
+                            if world.late_csrf else "")
+                    return self._send(200, f"<h1>Dashboard</h1>{late}".encode(),
+                                      "text/html; charset=utf-8")
                 auto = ("<script>setTimeout(() => document.forms[0].submit(), 800)</script>"
                         if world.auto_login else "")
                 html = ("<h1>UCF sign-in</h1><form method=post action=/login>"
                         "<input name=nid><input name=password type=password>"
                         "<button>Sign in</button></form>" + auto)
-                csrf = urllib.parse.quote(world.csrf, safe="")
                 return self._send(200, html.encode(), "text/html; charset=utf-8",
+                                  [] if world.late_csrf else
                                   [("Set-Cookie", f"_csrf_token={csrf}; Path=/")])
             if path == "/login" and method == "POST":
                 self._body()
@@ -423,9 +431,9 @@ def start():
     files = ThreadingHTTPServer(("127.0.0.1", 0), files_h)
     canvas.daemon_threads = files.daemon_threads = True
     world.canvas_base = f"http://127.0.0.1:{canvas.server_address[1]}"
-    # a different host name from the Canvas site, as in real life, so a
-    # cookie set by one is never sent to the other
-    world.files_base = f"http://localhost:{files.server_address[1]}"
+    # the same address as the Canvas site: cookies ignore ports, so anything
+    # sent here through the session's cookie jar would bring the session
+    world.files_base = f"http://127.0.0.1:{files.server_address[1]}"
     for srv in (canvas, files):
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05},
                          daemon=True).start()

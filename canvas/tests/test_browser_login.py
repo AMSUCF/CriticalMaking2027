@@ -10,10 +10,13 @@ import glob
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 
 import pytest
+import requests
 
 import browser_login
 import canvas_client
@@ -35,8 +38,11 @@ def test_canvas_cookies_keeps_only_what_canvas_would_be_sent():
         {"name": "idp", "value": "x", "domain": "idp.cc.ucf.edu", "path": "/"},
         {"name": "x", "value": "x", "domain": "notwebcourses.ucf.edu.evil.test", "path": "/"},
     ]
+    seen.append({"name": "log_session_id", "value": "l", "domain": ".webcourses.ucf.edu",
+                 "path": "/", "secure": True, "session": False, "expires": 1900000000.5})
     kept = browser_login.canvas_cookies(seen, "webcourses.ucf.edu")
-    assert [c["name"] for c in kept] == ["canvas_session", "_csrf_token", "remember"]
+    # Canvas's own, and not the university-wide one either
+    assert [c["name"] for c in kept] == ["canvas_session", "_csrf_token", "log_session_id"]
     assert kept[0] == {"name": "canvas_session", "value": "s", "domain": "webcourses.ucf.edu",
                        "path": "/", "secure": True, "httpOnly": True, "expires": None}
     assert kept[2]["expires"] == 1900000000.5
@@ -59,10 +65,43 @@ def test_no_browser_is_a_clear_error(monkeypatch):
         browser_login.sign_in("https://webcourses.ucf.edu")
 
 
-# --- with the browser on this computer --------------------------------------------------
-
 def _profiles():
     return set(glob.glob(os.path.join(tempfile.gettempdir(), "canvas-signin-*")))
+
+
+def test_missing_websocket_package_says_how_to_install_it(monkeypatch):
+    monkeypatch.setitem(sys.modules, "websocket", None)          # as if not installed
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
+    with pytest.raises(browser_login.SignInError, match="pip install -r canvas/requirements"):
+        browser_login.sign_in("https://webcourses.ucf.edu")
+
+
+def test_browser_that_will_not_start_is_a_sign_in_error(tmp_path, monkeypatch):
+    not_a_program = tmp_path / "chrome"
+    not_a_program.write_text("not a program")
+    monkeypatch.setenv("CANVAS_BROWSER", str(not_a_program))
+    before = _profiles()
+    with pytest.raises(browser_login.SignInError, match="couldn't start Browser"):
+        browser_login.sign_in("https://webcourses.ucf.edu", say=lambda m: None)
+    assert _profiles() <= before                                # no profile left behind
+
+
+def test_profiles_left_by_a_killed_run_are_swept(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    old, recent = tmp_path / "canvas-signin-old", tmp_path / "canvas-signin-recent"
+    other = tmp_path / "something-else"
+    for d in (old, recent, other):
+        d.mkdir()
+        (d / "Cookies").write_text("signed in")
+    long_ago = time.time() - 3 * 3600
+    for d in (old, other):
+        os.utime(d, (long_ago, long_ago))
+    browser_login._sweep_old_profiles()
+    assert not old.exists()
+    assert recent.exists() and other.exists()     # may be in use; not ours
+
+
+# --- with the browser on this computer --------------------------------------------------
 
 
 @pytest.fixture
@@ -86,7 +125,7 @@ def browser(monkeypatch):
     for proc in launched:
         if proc.poll() is None:
             proc.kill()
-    assert _profiles() == before, "a temporary browser profile was left behind"
+    assert _profiles() <= before, "a temporary browser profile was left behind"
 
 
 @pytest.mark.real_browser
@@ -105,6 +144,51 @@ def test_sign_in_through_a_real_browser(browser, mock_canvas):
     assert canvas_client.whoami(mock_canvas.canvas_base, cookies)["id"] == 1
     assert said[0].startswith("Opening ") and "Sign in to 127.0.0.1 there" in said[1]
     assert said[2].startswith("Signed in as Test Professor")
+
+
+@pytest.mark.real_browser
+def test_waits_for_the_csrf_cookie_that_comes_with_the_dashboard(browser, mock_canvas):
+    # signed in, but the cookie every change needs isn't there for another
+    # second and a half: a session returned now could read but not write
+    mock_canvas.late_csrf = True
+    cookies, me = browser_login.sign_in(mock_canvas.canvas_base, say=lambda m: None)
+    assert canvas_client.csrf_token(cookies, "127.0.0.1") == mock_canvas.csrf
+
+
+@pytest.mark.real_browser
+def test_canvas_out_of_this_programs_reach_is_said_not_waited_out(browser, mock_canvas,
+                                                                  monkeypatch):
+    # the browser signs in fine; this program can't reach Canvas to check
+    monkeypatch.setattr(browser_login, "RETRY", 0.2)
+    asked = []
+
+    def blocked(base, cookies):
+        asked.append(1)
+        raise requests.exceptions.SSLError("certificate verify failed")
+    monkeypatch.setattr(browser_login, "whoami", blocked)
+    started = time.time()
+    with pytest.raises(browser_login.SignInError,
+                       match="can't reach 127.0.0.1.*certificate verify failed"):
+        browser_login.sign_in(mock_canvas.canvas_base, say=lambda m: None, timeout=120)
+    assert len(asked) == browser_login.UNREACHABLE_LIMIT and time.time() - started < 60
+    assert mock_canvas.logins == 1 and browser[0].poll() is not None
+
+
+@pytest.mark.real_browser
+def test_a_passing_refusal_does_not_strand_the_sign_in(browser, mock_canvas, monkeypatch):
+    # Canvas turns the check away once the cookies have settled (a throttle,
+    # say): it is asked again rather than waited on for twenty minutes
+    monkeypatch.setattr(browser_login, "RECHECK", 0.5)
+    real, answers = browser_login.whoami, []
+
+    def flaky(base, cookies):
+        me = real(base, cookies)
+        answers.append(me)
+        return None if me and sum(1 for a in answers if a) <= 2 else me
+    monkeypatch.setattr(browser_login, "whoami", flaky)
+    cookies, me = browser_login.sign_in(mock_canvas.canvas_base, say=lambda m: None,
+                                        timeout=60)
+    assert me["name"] == "Test Professor" and sum(1 for a in answers if a) == 3
 
 
 @pytest.mark.real_browser
@@ -128,7 +212,7 @@ def test_window_closed_before_signing_in(browser, mock_canvas):
 
 
 @pytest.mark.real_browser
-def test_deploy_end_to_end_with_a_real_sign_in(browser, course, live, capsys):
+def test_deploy_end_to_end_with_a_real_sign_in(browser, course, live, session_file, capsys):
     """Nothing stubbed: a browser sign-in, then a deploy on that session."""
     assert deploy.main(["--week", "one_selfie"]) == 0
     out = capsys.readouterr().out
@@ -139,7 +223,7 @@ def test_deploy_end_to_end_with_a_real_sign_in(browser, course, live, capsys):
     assert live.item_refs("Week Two: Selfie")[:2] == [
         ("Page", "week-two-readings-interview"),
         ("Page", "overview-making-exercise-one-selfie")]
-    saved = json.loads((course / ".session.json").read_text(encoding="utf-8"))
+    saved = json.loads(session_file.read_text(encoding="utf-8"))
     assert saved["canvas"] == live.canvas_base and saved["user"]["name"] == "Test Professor"
 
     # a second run goes in on the saved session: no window
@@ -155,4 +239,4 @@ def test_deploy_end_to_end_with_a_real_sign_in(browser, course, live, capsys):
     assert live.module_named("Week Two: Selfie")["published"] is True
 
     assert deploy.main(["--sign-out"]) == 0
-    assert live.sessions == set() and not (course / ".session.json").exists()
+    assert live.sessions == set() and not session_file.exists()

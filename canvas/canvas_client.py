@@ -20,17 +20,23 @@ from requests.cookies import create_cookie
 USER_AGENT = f"CanvasCourseDeployer/2.0 python-requests/{requests.__version__}"
 # seconds: (to connect, between bytes of an answer)
 TIMEOUT = (15, 120)
-UPLOAD_TIMEOUT = (30, 900)
+# the first number also bounds each stall while a file's body is being sent,
+# and a video that stalls out starts again from nothing: be patient
+UPLOAD_TIMEOUT = (300, 900)
 # Canvas puts this in front of the JSON it sends to a signed-in session
 JSON_GUARD = b"while(1);"
 
 
 def parse_json(r):
-    """A Canvas answer as JSON, without the guard prefix."""
+    """A Canvas answer as JSON, without the guard prefix. An answer that
+    isn't JSON raises requests' JSONDecodeError (a ValueError too)."""
     body = r.content
     if body.startswith(JSON_GUARD):
         body = body[len(JSON_GUARD):]
-    return json.loads(body.decode("utf-8"))
+    try:
+        return json.loads(body.decode("utf-8", "replace"))
+    except json.JSONDecodeError as e:
+        raise requests.exceptions.JSONDecodeError(e.msg, e.doc, e.pos) from None
 
 
 def signed_out(r) -> bool:
@@ -47,9 +53,12 @@ def signed_out(r) -> bool:
 def set_cookies(session, cookies) -> None:
     """Replace a requests session's cookies with `cookies`: dicts shaped as
     the browser reports them (name, value, domain, path, secure, httpOnly,
-    expires). The jar sends each one only to the host that set it."""
+    expires). The jar sends each one only to its own site; one that names
+    no site would go everywhere, so it is left out."""
     session.cookies.clear()
     for c in cookies:
+        if not c.get("domain"):
+            continue
         expires = c.get("expires")
         session.cookies.set_cookie(create_cookie(
             c["name"], c["value"], domain=c.get("domain") or "", path=c.get("path") or "/",
@@ -65,16 +74,17 @@ def cookie_list(session) -> list[dict]:
              "expires": c.expires} for c in session.cookies]
 
 
-def cookie_is_for(host: str, cookie: dict) -> bool:
-    """Would a browser send this cookie to `host`?"""
-    bare = (cookie.get("domain") or "").lstrip(".")
-    return bool(bare) and (host == bare or host.endswith("." + bare))
+def is_canvas_cookie(host: str, cookie: dict) -> bool:
+    """Is this one of the Canvas site's own cookies? Those of a wider
+    domain (.ucf.edu) are not: Canvas doesn't need them, and they would be
+    kept, and sent, more widely than the session should be."""
+    return bool(host) and (cookie.get("domain") or "").lstrip(".") == host
 
 
 def csrf_token(cookies, host: str) -> str | None:
     """The value Canvas wants back in X-CSRF-Token: its _csrf_token cookie."""
     for c in cookies:
-        if c["name"] == "_csrf_token" and cookie_is_for(host, c):
+        if c.get("name") == "_csrf_token" and is_canvas_cookie(host, c):
             return unquote(c["value"])
     return None
 
@@ -207,8 +217,19 @@ class CanvasClient:
         self.reauth = reauth
 
     def cookies(self) -> list[dict]:
-        """The session as it stands now (Canvas refreshes it as it is used)."""
-        return cookie_list(self.s)
+        """The session as it stands now (Canvas refreshes it as it is used):
+        the Canvas site's cookies, not any that another host set on the way."""
+        return [c for c in cookie_list(self.s) if is_canvas_cookie(self.host, c)]
+
+    @staticmethod
+    def _json(r):
+        """The data in an answer, or an HTTPError saying there was none."""
+        try:
+            return parse_json(r)
+        except ValueError:
+            raise requests.HTTPError(
+                f"Canvas answered {r.request.method} {r.url} with something other "
+                "than data (a sign-in page?)", response=r) from None
 
     def _once(self, method: str, url: str, headers=None, **kw):
         headers = dict(headers or {})
@@ -235,18 +256,14 @@ class CanvasClient:
     def _call(self, method: str, url: str, **kw):
         r = self._send(method, url, **kw)
         r.raise_for_status()
-        try:
-            return parse_json(r)
-        except ValueError:
-            raise requests.HTTPError(f"Canvas answered {method} {url} with something "
-                                     "other than data (a sign-in page?)", response=r)
+        return self._json(r)
 
     def _get_all(self, url: str, **params) -> list:
         out, params = [], {"per_page": 100, **params}
         while url:
             r = self._send("GET", url, params=params)
             r.raise_for_status()
-            out.extend(parse_json(r))
+            out.extend(self._json(r))
             url = r.links.get("next", {}).get("url")
             params = {}
         return out
@@ -299,7 +316,7 @@ class CanvasClient:
         if r.status_code == 404:
             return None
         r.raise_for_status()
-        return parse_json(r).get("body") or ""
+        return self._json(r).get("body") or ""
 
     def upsert_assignment_group(self, name: str) -> int:
         for g in self._get_all(f"{self.course}/assignment_groups"):
@@ -416,7 +433,7 @@ class CanvasClient:
         if r.is_redirect:
             return self._call("GET", r.headers["Location"])
         r.raise_for_status()
-        out = parse_json(r)
+        out = self._json(r)
         if "id" not in out and out.get("location"):
             out = self._call("GET", out["location"])
         return out
@@ -440,7 +457,7 @@ class CanvasClient:
                     raise requests.HTTPError(
                         f"{r.status_code} No Content: video {attachment_id} "
                         "has no media object yet", response=r)
-                return parse_json(r)
+                return self._json(r)
             except requests.HTTPError:
                 if not delays:
                     raise

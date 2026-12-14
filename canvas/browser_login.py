@@ -28,10 +28,16 @@ from urllib.parse import urlsplit
 
 import requests
 
-from canvas_client import cookie_is_for, csrf_token, whoami
+from canvas_client import csrf_token, is_canvas_cookie, whoami
 
 SIGN_IN_TIMEOUT = 20 * 60    # seconds the window waits for the person
+START_TIMEOUT = 45           # seconds the browser has to come up
 POLL = 1.5                   # seconds between looks at the window's cookies
+RECHECK = 10                 # seconds before asking Canvas again about the same cookies
+RETRY = 5                    # seconds before asking again after failing to reach Canvas
+UNREACHABLE_LIMIT = 6        # that many failures in a row: give up, and say why
+LOST_LIMIT = 10              # looks in a row the window didn't answer
+PROFILE_PREFIX = "canvas-signin-"
 
 
 class SignInError(Exception):
@@ -115,16 +121,38 @@ class _DevTools:
 
 
 def canvas_cookies(cdp_cookies, host: str) -> list[dict]:
-    """The cookies a browser would send to the Canvas host, and no others
-    (the sign-in pages of UCF or Microsoft keep theirs)."""
+    """The Canvas site's own cookies, and no others: the sign-in pages of
+    UCF or Microsoft keep theirs, and so does the wider .ucf.edu."""
     out = []
     for c in cdp_cookies:
-        if cookie_is_for(host, c):
+        if is_canvas_cookie(host, c):
             out.append({"name": c["name"], "value": c["value"], "domain": c["domain"],
                         "path": c.get("path") or "/", "secure": bool(c.get("secure")),
                         "httpOnly": bool(c.get("httpOnly")),
                         "expires": None if c.get("session") else c.get("expires")})
     return out
+
+
+def _port_lines(port_file: Path) -> list[str]:
+    """What the browser has written to its DevToolsActivePort file so far
+    (Windows may refuse the read while the browser is writing it)."""
+    try:
+        return port_file.read_text().splitlines()
+    except OSError:
+        return []
+
+
+def _sweep_old_profiles(now: float | None = None) -> None:
+    """Delete sign-in profiles an earlier run left behind, having been
+    killed before it could tidy up: they hold a signed-in browser."""
+    now = time.time() if now is None else now
+    for d in Path(tempfile.gettempdir()).glob(PROFILE_PREFIX + "*"):
+        try:
+            # no sign-in lasts this long, so nothing is using it
+            if d.is_dir() and now - d.stat().st_mtime > SIGN_IN_TIMEOUT + 600:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _remove_profile(profile: str, say) -> None:
@@ -144,9 +172,16 @@ def _remove_profile(profile: str, say) -> None:
 def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
     """Open a browser window, wait for the person to sign in, and return
     (cookies, user): the Canvas session's cookies and Canvas's record of
-    who signed in."""
+    who signed in. Anything that stops that is a SignInError."""
     base = base_url.rstrip("/")
     host = urlsplit(base).hostname
+    try:
+        import websocket  # websocket-client
+    except ImportError:
+        raise SignInError(
+            "signing in needs the websocket-client package, which this Python doesn't "
+            "have yet: from the repository root, run "
+            r".venv\Scripts\pip install -r canvas/requirements.txt") from None
     found = find_browser()
     if not found:
         raise SignInError(
@@ -154,7 +189,8 @@ def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
             "on this computer. Install Google Chrome (google.com/chrome), or set "
             "CANVAS_BROWSER to the browser's path, and try again.")
     browser_name, browser_path = found
-    profile = tempfile.mkdtemp(prefix="canvas-signin-")
+    _sweep_old_profiles()
+    profile = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
     args = [
         browser_path,
         f"--user-data-dir={profile}",
@@ -173,27 +209,38 @@ def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
     args.append(base + "/")
 
     say(f"Opening {browser_name}…")
-    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            stdin=subprocess.DEVNULL)
-    devtools = None
+    proc = devtools = None
     closed = SignInError("the sign-in window was closed before you finished signing in.")
     try:
+        try:
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        except OSError as e:
+            raise SignInError(f"couldn't start {browser_name} ({browser_path}): {e}") from None
         port_file = Path(profile) / "DevToolsActivePort"
-        deadline = time.time() + 45
-        while not (port_file.exists() and len(port_file.read_text().splitlines()) >= 2):
+        deadline = time.time() + START_TIMEOUT
+        while True:
+            lines = _port_lines(port_file)
+            if len(lines) >= 2:
+                break
             if proc.poll() is not None:
                 raise SignInError(f"{browser_name} closed before the sign-in page loaded. "
                                   "Please try again.")
             if time.time() > deadline:
-                raise SignInError(f"{browser_name} didn't start properly. Close it and "
-                                  "try again.")
+                raise SignInError(
+                    f"{browser_name} didn't open for signing in. Close it and try again. "
+                    "If it keeps happening, this computer's settings may stop "
+                    f"{browser_name} from being driven by another program: set "
+                    "CANVAS_BROWSER to the path of a different browser.")
             time.sleep(0.25)
-        port, ws_path = port_file.read_text().splitlines()[:2]
-        devtools = _DevTools(f"ws://127.0.0.1:{port.strip()}{ws_path.strip()}")
+        try:
+            devtools = _DevTools(f"ws://127.0.0.1:{lines[0].strip()}{lines[1].strip()}")
+        except (OSError, websocket.WebSocketException) as e:
+            raise SignInError(f"couldn't connect to the {browser_name} window: {e}") from None
 
         say(f"A {browser_name} window opened. Sign in to {host} there, the same way "
             "you always do.")
-        last_seen = None
+        last_seen, asked_at, ask_after, unreachable, lost = None, 0.0, 0.0, 0, 0
         deadline = time.time() + timeout
         while time.time() < deadline:
             time.sleep(POLL)
@@ -204,17 +251,35 @@ def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
             except Exception:  # noqa: BLE001 - browser busy or closing
                 if proc.poll() is not None:
                     raise closed from None
+                lost += 1
+                if lost >= LOST_LIMIT:
+                    raise SignInError(f"lost touch with the {browser_name} window. Run "
+                                      "the command again.") from None
                 continue
+            lost = 0
             cookies = canvas_cookies(found_cookies, host)
             fingerprint = sorted((c["name"], c["value"]) for c in cookies)
-            # Canvas is only asked again when the window's cookies change
-            if not fingerprint or fingerprint == last_seen:
+            now = time.time()
+            # Canvas is asked when the window's cookies change, and now and
+            # then besides, in case its last answer was a passing refusal
+            if not fingerprint or now < ask_after:
                 continue
+            if fingerprint == last_seen and now < asked_at + RECHECK:
+                continue
+            asked_at = now
             try:
                 me = whoami(base, cookies)
-            except requests.RequestException:
-                continue          # a network blip: ask again on the next look
-            last_seen = fingerprint
+            except requests.RequestException as e:
+                # the browser may reach Canvas where this program can't
+                # (a filtered network, a certificate this Python doesn't trust)
+                unreachable += 1
+                if unreachable >= UNREACHABLE_LIMIT:
+                    raise SignInError(
+                        f"this program can't reach {host} to check the sign-in, though "
+                        f"the browser may: {e}") from None
+                ask_after = now + RETRY
+                continue
+            unreachable, last_seen = 0, fingerprint
             # the CSRF cookie arrives with the first Canvas page after sign-in
             if me and csrf_token(cookies, host):
                 say(f"Signed in as {me.get('name') or me['id']}. Closing the sign-in "
@@ -228,12 +293,13 @@ def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
             except Exception:  # noqa: BLE001
                 pass
             devtools.close()
-        try:
-            proc.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
+        if proc is not None:
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=8)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
         _remove_profile(profile, say)

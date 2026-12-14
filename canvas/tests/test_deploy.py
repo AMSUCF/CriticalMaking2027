@@ -160,7 +160,8 @@ def test_video_embed_regex_matches_iframe_left_inside_placeholder_em():
 
 # --- dry run ---------------------------------------------------------------------------
 
-def test_dry_run_writes_previews_without_network_or_env(course, monkeypatch, capsys):
+def test_dry_run_writes_previews_without_network_or_env(course, session_file, monkeypatch,
+                                                        capsys):
     for k in deploy.ENV_KEYS:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(requests.Session, "request",
@@ -199,7 +200,7 @@ def test_dry_run_writes_previews_without_network_or_env(course, monkeypatch, cap
     welcome = (prev / "welcome.html").read_text(encoding="utf-8")
     assert f'href="{SITE}/exercises/introductions"' in welcome
     assert not (course / ".state.json").exists()
-    assert not (course / ".session.json").exists()
+    assert not session_file.exists()
 
 
 def test_dry_run_week_accepts_short_name(course, capsys):
