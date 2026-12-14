@@ -301,7 +301,7 @@ def test_whoami():
 def test_cookies_only_go_back_to_the_site_that_set_them():
     s = requests.Session()
     canvas_client.set_cookies(s, cookies() + [
-        {"name": "sso", "value": "x", "domain": ".ucf.edu", "path": "/", "secure": True},
+        {"name": "sso", "value": "x", "domain": ".example.edu", "path": "/", "secure": True},
         {"name": "old", "value": "x", "domain": "canvas.test", "path": "/", "expires": 1},
         {"name": "nowhere", "value": "x", "path": "/"}])      # names no site: left out
 
@@ -311,7 +311,7 @@ def test_cookies_only_go_back_to_the_site_that_set_them():
     assert "canvas_session=s1" in sent(f"{API}/api/v1/users/self")
     assert "old=" not in sent(f"{API}/x")                 # expired
     assert sent("https://inst-fs.example/upload") == ""
-    assert sent("https://my.ucf.edu/") == "sso=x"
+    assert sent("https://my.example.edu/") == "sso=x"
     assert sent("http://canvas.test/") == ""              # secure cookies need https
     back = canvas_client.cookie_list(s)
     assert {"name": "canvas_session", "value": "s1", "domain": "canvas.test", "path": "/",
@@ -321,17 +321,17 @@ def test_cookies_only_go_back_to_the_site_that_set_them():
     assert canvas_client.csrf_token(back, "elsewhere.test") is None
     # a new session replaces the old one whole
     canvas_client.set_cookies(s, cookies("s2")[:1])
-    assert sent(f"{API}/x") == "canvas_session=s2" and sent("https://my.ucf.edu/") == ""
+    assert sent(f"{API}/x") == "canvas_session=s2" and sent("https://my.example.edu/") == ""
 
 
 def test_only_the_canvas_sites_own_cookies_count_as_the_session():
     own = canvas_client.is_canvas_cookie
-    assert own("webcourses.ucf.edu", {"domain": "webcourses.ucf.edu"})
-    assert own("webcourses.ucf.edu", {"domain": ".webcourses.ucf.edu"})
-    assert not own("webcourses.ucf.edu", {"domain": ".ucf.edu"})       # the whole university
-    assert not own("webcourses.ucf.edu", {"domain": "x.webcourses.ucf.edu"})
-    assert not own("ucf.edu.evil.test", {"domain": ".ucf.edu"})
-    assert not own("webcourses.ucf.edu", {"domain": ""}) and not own("webcourses.ucf.edu", {})
+    assert own("canvas.example.edu", {"domain": "canvas.example.edu"})
+    assert own("canvas.example.edu", {"domain": ".canvas.example.edu"})
+    assert not own("canvas.example.edu", {"domain": ".example.edu"})       # the whole university
+    assert not own("canvas.example.edu", {"domain": "x.canvas.example.edu"})
+    assert not own("ucf.edu.evil.test", {"domain": ".example.edu"})
+    assert not own("canvas.example.edu", {"domain": ""}) and not own("canvas.example.edu", {})
     # a cookie another host set along the way is not saved with the session
     c = c42()
     c.s.cookies.set("tracker", "x", domain="elsewhere.test", path="/")
