@@ -5,6 +5,8 @@ import pytest
 import requests
 
 import assets
+import browser_login
+import canvas_session
 import deploy
 
 SITE = "https://x.y/CM"
@@ -163,6 +165,8 @@ def test_dry_run_writes_previews_without_network_or_env(course, monkeypatch, cap
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(requests.Session, "request",
                         lambda *a, **k: pytest.fail("network call on a dry run"))
+    monkeypatch.setattr(browser_login, "sign_in",
+                        lambda *a, **k: pytest.fail("sign-in on a dry run"))
     assert deploy.main(["--all", "--dry-run"]) == 0
     prev = course / "preview"
     for name in ("introductions.html", "introductions-readings.html",
@@ -195,6 +199,7 @@ def test_dry_run_writes_previews_without_network_or_env(course, monkeypatch, cap
     welcome = (prev / "welcome.html").read_text(encoding="utf-8")
     assert f'href="{SITE}/exercises/introductions"' in welcome
     assert not (course / ".state.json").exists()
+    assert not (course / ".session.json").exists()
 
 
 def test_dry_run_week_accepts_short_name(course, capsys):
@@ -293,16 +298,36 @@ class FakeCanvas:
         self.calls.append(("update-rubric", rubric_id, association_id)); return rubric_id
     def set_course_image(self, file_id):
         self.calls.append(("course-image", file_id))
+    def cookies(self): return SIGNED_IN + [{"name": "refreshed", "value": "1"}]
+
+
+SIGNED_IN = [{"name": "canvas_session", "value": "s1", "domain": "c.t", "path": "/"},
+             {"name": "_csrf_token", "value": "csrf", "domain": "c.t", "path": "/"}]
 
 
 def _live(monkeypatch, canvas, fake, state=None):
-    for k, v in {"CANVAS_API_URL": "https://c.t", "CANVAS_API_TOKEN": "t",
-                 "CANVAS_COURSE_ID": "42"}.items():
+    """deploy.main() against `fake`, signed in without a browser. What the
+    run did about its session is in fake.signins / fake.built / fake.saved."""
+    for k, v in {"CANVAS_URL": "https://c.t", "CANVAS_COURSE_ID": "42"}.items():
         monkeypatch.setenv(k, v)
+    for k in ("CANVAS_API_URL", "CANVAS_API_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(deploy, "load_dotenv", lambda *a, **k: None)
     if state is not None:
         (canvas / ".state.json").write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr("canvas_client.CanvasClient", lambda *a: fake)
+    fake.signins, fake.built, fake.saved = [], [], []
+
+    def connect(base, fresh=False, remember=True):
+        fake.signins.append((base, fresh, remember))
+        return SIGNED_IN, {"id": 1, "name": "Test Professor"}
+
+    def client(*a, **k):
+        fake.built.append((a, k))
+        return fake
+
+    monkeypatch.setattr(canvas_session, "connect", connect)
+    monkeypatch.setattr(canvas_session, "save", lambda *a: fake.saved.append(a))
+    monkeypatch.setattr("canvas_client.CanvasClient", client)
     return fake
 
 
@@ -598,8 +623,10 @@ def test_course_guard_aborts_on_wrong_course(course, monkeypatch):
     assert fake.calls == []
 
 
-@pytest.mark.parametrize("status, hint", [(401, "fresh CANVAS_API_TOKEN"), (403, "HTTP 403"),
-                                          (404, "check CANVAS_COURSE_ID in .env")])
+@pytest.mark.parametrize("status, hint", [(401, "sign in as its instructor"),
+                                          (403, "sign in as its instructor"),
+                                          (404, "no such course: check CANVAS_COURSE_ID"),
+                                          (500, r"\(HTTP 500\)$")])
 def test_course_info_http_error_is_a_clean_exit(course, monkeypatch, status, hint):
     class Rejected(FakeCanvas):
         def course_info(self):
@@ -615,10 +642,138 @@ def test_missing_env_is_a_clean_exit_naming_the_env_path(course, monkeypatch):
     monkeypatch.setattr(deploy, "load_dotenv", lambda *a, **k: calls.append(a))
     for k in deploy.ENV_KEYS:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv("CANVAS_API_URL", raising=False)
+    monkeypatch.setattr(canvas_session, "connect", lambda *a, **k: pytest.fail("signed in"))
     with pytest.raises(SystemExit) as e:
         deploy.main(["--week", "one_selfie"])
-    assert str(course / ".env") in str(e.value) and "CANVAS_API_URL" in str(e.value)
+    assert str(course / ".env") in str(e.value) and "CANVAS_URL" in str(e.value)
+    assert "TOKEN" not in str(e.value)                  # there is no token to ask for
     assert calls and Path(calls[0][0]) == course / ".env"
+
+
+# --- signing in ---------------------------------------------------------------------------
+
+def test_live_run_signs_in_and_hands_the_session_to_the_client(course, monkeypatch, capsys):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert fake.signins == [("https://c.t", False, True)]       # saved session allowed
+    (args, kw), = fake.built
+    assert args == ("https://c.t", "42", SIGNED_IN) and callable(kw["reauth"])
+    # the session Canvas refreshed during the run is what gets saved for the next one
+    assert fake.saved == [("https://c.t", fake.cookies(), {"id": 1, "name": "Test Professor"})]
+    # a session that ends part-way is replaced by a fresh browser sign-in
+    assert kw["reauth"]() == SIGNED_IN and fake.signins[-1] == ("https://c.t", True, True)
+    assert "sign in again" in capsys.readouterr().out
+
+
+def test_old_env_address_name_still_works_and_token_is_flagged(course, monkeypatch, capsys):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    monkeypatch.delenv("CANVAS_URL")
+    monkeypatch.setenv("CANVAS_API_URL", "https://c.t/")
+    monkeypatch.setenv("CANVAS_API_TOKEN", "left-over")
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert fake.signins == [("https://c.t", False, True)]
+    assert fake.built[0][0][:2] == ("https://c.t", "42")
+    assert "left-over" not in repr(fake.built)                   # the token goes nowhere
+    assert "CANVAS_API_TOKEN is no longer used" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("address", ["http://webcourses.ucf.edu", "webcourses.ucf.edu",
+                                     "ftp://webcourses.ucf.edu", "https://"])
+def test_canvas_address_must_be_https(course, monkeypatch, address):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    monkeypatch.setenv("CANVAS_URL", address)
+    with pytest.raises(SystemExit, match="must be the https:// address"):
+        deploy.main(["--week", "one_selfie"])
+    assert fake.signins == []
+
+
+def test_pasted_course_link_is_cut_back_to_the_site(course, monkeypatch):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    monkeypatch.setenv("CANVAS_URL", " https://c.t/courses/42/modules ")
+    assert deploy.main(["--week", "one_selfie"]) == 0
+    assert fake.signins == [("https://c.t", False, True)]
+
+
+def test_sign_in_flag_alone_checks_the_course_and_deploys_nothing(course, monkeypatch, capsys):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    assert deploy.main(["--sign-in"]) == 0
+    assert fake.signins == [("https://c.t", True, True)]        # always a fresh sign-in
+    assert fake.calls == [] and len(fake.saved) == 1
+    assert not (course / ".state.json").exists()
+    out = capsys.readouterr().out
+    assert "signed in; the course is: Critical Making (ENG6819-0W60)" in out
+    assert "deploying to" not in out
+
+
+def test_sign_in_flag_with_a_deploy_forces_a_fresh_sign_in(course, monkeypatch):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    assert deploy.main(["--week", "one_selfie", "--sign-in"]) == 0
+    assert fake.signins == [("https://c.t", True, True)] and fake.of("module")
+
+
+def test_no_save_session_keeps_the_session_off_disk(course, monkeypatch):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    assert deploy.main(["--week", "one_selfie", "--no-save-session"]) == 0
+    assert fake.signins == [("https://c.t", False, False)] and fake.saved == []
+    fake.built[0][1]["reauth"]()
+    assert fake.signins[-1] == ("https://c.t", True, False)
+
+
+def test_sign_out_flag_needs_no_env_or_course(course, monkeypatch):
+    (course / "course.yml").unlink()
+    done = []
+    monkeypatch.setattr(canvas_session, "sign_out", lambda: done.append(1))
+    monkeypatch.setattr(canvas_session, "connect", lambda *a, **k: pytest.fail("signed in"))
+    assert deploy.main(["--sign-out"]) == 0 and done == [1]
+
+
+def test_failed_sign_in_is_a_clean_exit(course, monkeypatch):
+    fake = _live(monkeypatch, course, FakeCanvas())
+
+    def closed(*a, **k):
+        raise canvas_session.SignInError("the sign-in window was closed")
+    monkeypatch.setattr(canvas_session, "connect", closed)
+    with pytest.raises(SystemExit, match="could not sign in to Canvas: the sign-in window"):
+        deploy.main(["--week", "one_selfie"])
+    assert fake.calls == [] and not (course / ".state.json").exists()
+
+    def offline(*a, **k):
+        raise requests.ConnectionError("no route")
+    monkeypatch.setattr(canvas_session, "connect", offline)
+    with pytest.raises(SystemExit, match="could not reach Canvas at https://c.t"):
+        deploy.main(["--week", "one_selfie"])
+
+
+def test_sign_in_abandoned_midway_saves_state_and_exits_cleanly(course, monkeypatch):
+    class Expired(FakeCanvas):
+        def upsert_page(self, title, *a, **k):
+            if title.startswith("Overview: Making Exercise Two"):
+                raise canvas_session.SignInError("sign-in timed out")
+            return super().upsert_page(title, *a, **k)
+    fake = _live(monkeypatch, course, Expired())
+    with pytest.raises(SystemExit, match="could not sign in to Canvas: sign-in timed out"):
+        deploy.main(["--all"])
+    assert _state(course)["exercises/one_selfie"]["discussion_id"]
+    assert len(fake.saved) == 1
+
+
+def test_dropped_connection_midway_is_a_clean_exit(course, monkeypatch):
+    class Dropped(FakeCanvas):
+        def upsert_discussion(self, *a, **k):
+            raise requests.ConnectionError("connection reset")
+    _live(monkeypatch, course, Dropped())
+    with pytest.raises(SystemExit, match="deploy failed at 'exercises/one_selfie'"):
+        deploy.main(["--week", "one_selfie"])
+    assert _state(course)["exercises/one_selfie"]["module_id"]
+
+
+def test_frozen_week_is_refused_before_any_sign_in(course, monkeypatch):
+    fake = _live(monkeypatch, course, FakeCanvas())
+    monkeypatch.setattr(deploy, "now_et",
+                        lambda: deploy.datetime(2027, 1, 20, 12, tzinfo=deploy.TZ))
+    assert deploy.main(["--week", "one_selfie"]) == 1
+    assert fake.signins == []
 
 
 def _with_course_image(canvas):

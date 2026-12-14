@@ -38,3 +38,31 @@ def course(tmp_path, monkeypatch):
     monkeypatch.setattr(deploy, "now_et",
                         lambda: deploy.datetime(2026, 12, 1, 12, 0, tzinfo=deploy.TZ))
     return canvas
+
+
+@pytest.fixture
+def mock_canvas(monkeypatch):
+    """A fake Canvas (tests/mock_canvas.py) on 127.0.0.1, its storage host
+    on localhost, and no proxy in between."""
+    from tests import mock_canvas as mc
+    for k in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(k, "127.0.0.1,localhost")
+    world, canvas, files = mc.start()
+    yield world
+    for srv in (canvas, files):
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.fixture
+def live(course, mock_canvas, monkeypatch):
+    """The fixture course pointed at the fake Canvas: deploy.main() runs
+    for real, over HTTP. Signing in is whatever the test makes of
+    canvas_session.connect / browser_login.sign_in."""
+    import deploy
+    monkeypatch.setattr(deploy, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("CANVAS_URL", mock_canvas.canvas_base)
+    monkeypatch.setenv("CANVAS_COURSE_ID", "42")
+    monkeypatch.delenv("CANVAS_API_URL", raising=False)
+    monkeypatch.delenv("CANVAS_API_TOKEN", raising=False)
+    return mock_canvas

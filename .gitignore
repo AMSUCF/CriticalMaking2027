@@ -5,6 +5,9 @@
 canvas/.env
 canvas/preview/
 canvas/.state.json
+# a signed-in Canvas session: as secret as a password
+canvas/.session.json
+canvas/.session.json.tmp
 canvas/media/
 *.imscc
 __pycache__/

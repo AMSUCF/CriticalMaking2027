@@ -1,0 +1,432 @@
+"""A fake Canvas server, used only for testing. It imitates the parts of
+Canvas the deployer uses, the way Canvas treats a signed-in browser session:
+
+- a sign-in page that sets the session cookie (and can submit itself,
+  standing in for the person)
+- 401 "unauthenticated" for anything asked without a live session
+- the CSRF header required on every request that changes something
+- the `while(1);` guard in front of JSON sent to a signed-in session
+- paged lists (two per page) with a Link header
+- uploads that go to a *different host*, which must never be sent the
+  Canvas session
+"""
+from __future__ import annotations
+
+import http.cookies
+import json
+import re
+import secrets
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+COURSE = 42
+UNAUTHENTICATED = {"status": "unauthenticated",
+                   "errors": [{"message": "user authorization required"}]}
+UNAUTHORIZED = {"status": "unauthorized",
+                "errors": [{"message": "user not authorized to perform that action"}]}
+
+
+def slug(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+class World:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.canvas_base = self.files_base = None
+        self.next_id = 100
+        self.page_size = 2
+        # sign-in
+        self.sessions = set()
+        self.csrf = "csrf+token/with=odd&chars"
+        self.auto_login = True
+        self.logins = self.logouts = 0
+        self.csrf_ok = self.csrf_rejected = 0
+        self.guarded = 0              # JSON answers sent with the while(1); guard
+        self.calls = 0                # requests made on a live session
+        self.expire_at_call = None    # end every session when `calls` reaches this
+        self.storage_uploads = self.storage_leaks = 0
+        self.user_agents = set()
+        # course content
+        self.course = {"id": COURSE, "name": "Critical Making",
+                       "course_code": "ENG6819-0W60", "image_id": None}
+        self.modules, self.pages, self.groups = {}, {}, {}
+        self.discussions, self.assignments, self.files = {}, {}, {}
+        self.uploads, self.tracks = {}, {}
+        self.rubrics, self.associations = {}, {}
+        self.media_ready = True
+
+    def new_id(self) -> int:
+        with self.lock:
+            self.next_id += 1
+            return self.next_id
+
+    def new_session(self) -> str:
+        sid = secrets.token_hex(16)
+        self.sessions.add(sid)
+        self.logins += 1
+        return sid
+
+    def browser_cookies(self) -> list[dict]:
+        """A new session, as browser_login would capture it from the window."""
+        host = urllib.parse.urlsplit(self.canvas_base).hostname
+        both = {"domain": host, "path": "/", "secure": False, "expires": None}
+        return [{"name": "canvas_session", "value": self.new_session(), "httpOnly": True, **both},
+                {"name": "_csrf_token", "value": urllib.parse.quote(self.csrf, safe=""),
+                 "httpOnly": False, **both}]
+
+    def module_named(self, name):
+        return next((m for m in self.modules.values() if m["name"] == name), None)
+
+    def item_refs(self, name):
+        """[(type, reference)] of a module's items, in position order."""
+        items = sorted(self.module_named(name)["items"], key=lambda i: i["position"])
+        return [(i["type"], i.get("page_url") or i.get("content_id") or i.get("title"))
+                for i in items]
+
+
+def _nested(pairs) -> dict:
+    """Rails form fields (a[b][c]=v) -> nested dicts."""
+    out = {}
+    for key, value in pairs:
+        parts = re.findall(r"[^\[\]]+", key)
+        node = out
+        for p in parts[:-1]:
+            node = node.setdefault(p, {})
+        node[parts[-1]] = value
+    return out
+
+
+def make_handlers(world: World):
+    class Base(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True      # headers and body go out as two writes
+
+        def log_message(self, *a):
+            pass
+
+        def _body(self) -> bytes:
+            return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
+        def _send(self, code, body=b"", ctype="application/json; charset=utf-8", headers=()):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+    class CanvasHandler(Base):
+        def _session(self):
+            jar = http.cookies.SimpleCookie(self.headers.get("Cookie") or "")
+            sid = jar["canvas_session"].value if "canvas_session" in jar else None
+            return sid if sid in world.sessions else None
+
+        def _json(self, code, obj, headers=()):
+            body = json.dumps(obj).encode()
+            if self.command == "GET" and self._session():
+                body = b"while(1);" + body
+                world.guarded += 1
+            self._send(code, body, headers=headers)
+
+        def _paged(self, rows, path, query):
+            page = int(query.get("page", ["1"])[0])
+            per = min(int(query.get("per_page", ["10"])[0]), world.page_size)
+            headers = []
+            if page * per < len(rows):
+                nq = {**query, "page": [str(page + 1)]}
+                nxt = f"{world.canvas_base}{path}?" + urllib.parse.urlencode(nq, doseq=True)
+                headers.append(("Link", f'<{nxt}>; rel="next"'))
+            self._json(200, rows[(page - 1) * per: page * per], headers)
+
+        def _authed(self) -> bool:
+            if self._session():
+                world.calls += 1
+                if world.calls == world.expire_at_call:
+                    world.sessions.clear()
+            if not self._session():
+                self._json(401, UNAUTHENTICATED,
+                           [("WWW-Authenticate", 'Bearer realm="canvas-lms"')])
+                return False
+            if self.command != "GET":
+                if self.headers.get("X-CSRF-Token") != world.csrf:
+                    world.csrf_rejected += 1
+                    self._json(422, {"errors": [{"message": "Invalid Authenticity Token"}]})
+                    return False
+                world.csrf_ok += 1
+            return True
+
+        def _data(self):
+            raw = self._body()
+            if "json" in (self.headers.get("Content-Type") or ""):
+                return json.loads(raw) if raw else {}
+            return _nested(urllib.parse.parse_qsl(raw.decode(), keep_blank_values=True))
+
+        def do_GET(self):
+            self._route()
+
+        def do_POST(self):
+            self._route()
+
+        def do_PUT(self):
+            self._route()
+
+        def do_DELETE(self):
+            self._route()
+
+        def _route(self):
+            world.user_agents.add(self.headers.get("User-Agent"))
+            parsed = urllib.parse.urlsplit(self.path)
+            path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
+            method = self.command
+            if path in ("/", "/login") and method == "GET":
+                if self._session():
+                    return self._send(200, b"<h1>Dashboard</h1>", "text/html; charset=utf-8")
+                auto = ("<script>setTimeout(() => document.forms[0].submit(), 800)</script>"
+                        if world.auto_login else "")
+                html = ("<h1>UCF sign-in</h1><form method=post action=/login>"
+                        "<input name=nid><input name=password type=password>"
+                        "<button>Sign in</button></form>" + auto)
+                csrf = urllib.parse.quote(world.csrf, safe="")
+                return self._send(200, html.encode(), "text/html; charset=utf-8",
+                                  [("Set-Cookie", f"_csrf_token={csrf}; Path=/")])
+            if path == "/login" and method == "POST":
+                self._body()
+                sid = world.new_session()
+                return self._send(302, headers=[
+                    ("Set-Cookie", f"canvas_session={sid}; Path=/; HttpOnly"),
+                    ("Location", "/")])
+            if not self._authed():
+                return
+            if path == "/logout" and method == "DELETE":
+                world.sessions.discard(self._session())
+                world.logouts += 1
+                return self._send(302, headers=[("Location", "/login")])
+            if not path.startswith("/api/v1/"):
+                return self._json(404, {"errors": [{"message": "not found"}]})
+            api = path[len("/api/v1"):]
+            for pattern, handler in self.ROUTES:
+                m = re.fullmatch(pattern, f"{method} {api}")
+                if m:
+                    return handler(self, query, *m.groups())
+            self._json(404, {"errors": [{"message": "The specified resource does not exist."}]})
+
+        # -- handlers: (self, query, *path groups) -------------------------------------
+        C = rf"/courses/{COURSE}"
+
+        def users_self(self, q):
+            self._json(200, {"id": 1, "name": "Test Professor", "short_name": "Prof"})
+
+        def course(self, q):
+            if self.command == "PUT":
+                world.course.update(self._data().get("course") or {})
+            self._json(200, world.course)
+
+        def other_course(self, q, cid):
+            self._json(401 if cid == "7" else 404, UNAUTHORIZED)
+
+        def modules(self, q):
+            path = f"/api/v1/courses/{COURSE}/modules"
+            if self.command == "GET":
+                rows = [{k: v for k, v in m.items() if k != "items"}
+                        for m in sorted(world.modules.values(), key=lambda m: m["id"])]
+                return self._paged(rows, path, q)
+            mod = {"id": world.new_id(), "items": [], **self._data()["module"]}
+            world.modules[mod["id"]] = mod
+            self._json(200, mod)
+
+        def module(self, q, mid):
+            mod = world.modules.get(int(mid))
+            if not mod:
+                return self._json(404, {"errors": [{"message": "not found"}]})
+            mod.update(self._data()["module"])
+            self._json(200, mod)
+
+        def items(self, q, mid):
+            mod = world.modules[int(mid)]
+            if self.command == "GET":
+                return self._paged(sorted(mod["items"], key=lambda i: i["position"]),
+                                   f"/api/v1/courses/{COURSE}/modules/{mid}/items", q)
+            item = {"id": world.new_id(), "position": len(mod["items"]) + 1,
+                    **self._data()["module_item"]}
+            mod["items"].append(item)
+            self._json(200, item)
+
+        def item(self, q, mid, iid):
+            item = next(i for i in world.modules[int(mid)]["items"] if i["id"] == int(iid))
+            item.update(self._data()["module_item"])
+            self._json(200, item)
+
+        def pages(self, q):
+            if self.command == "GET":
+                term = q.get("search_term", [""])[0].lower()
+                rows = [{k: v for k, v in p.items() if k != "body"}
+                        for p in world.pages.values() if term in p["title"].lower()]
+                return self._paged(rows, f"/api/v1/courses/{COURSE}/pages", q)
+            page = self._data()["wiki_page"]
+            page["url"] = slug(page["title"])
+            world.pages[page["url"]] = page
+            self._json(200, page)
+
+        def page(self, q, url):
+            page = world.pages.get(url)
+            if not page:
+                return self._json(404, {"errors": [{"message": "not found"}]})
+            if self.command == "PUT":
+                page.update(self._data()["wiki_page"])
+            self._json(200, page)
+
+        def assignment_groups(self, q):
+            if self.command == "GET":
+                return self._paged(list(world.groups.values()),
+                                   f"/api/v1/courses/{COURSE}/assignment_groups", q)
+            group = {"id": world.new_id(), "name": self._data()["name"]}
+            world.groups[group["id"]] = group
+            self._json(200, group)
+
+        def discussions(self, q):
+            if self.command == "GET":
+                return self._paged(list(world.discussions.values()),
+                                   f"/api/v1/courses/{COURSE}/discussion_topics", q)
+            topic = {"id": world.new_id(), **self._data()}
+            graded = {"id": world.new_id(), "name": topic["title"], **topic["assignment"]}
+            world.assignments[graded["id"]] = graded
+            topic["assignment_id"] = graded["id"]
+            world.discussions[topic["id"]] = topic
+            self._json(200, topic)
+
+        def discussion(self, q, tid):
+            topic = world.discussions[int(tid)]
+            topic.update(self._data())
+            world.assignments[topic["assignment_id"]].update(topic["assignment"])
+            self._json(200, topic)
+
+        def assignments(self, q):
+            if self.command == "GET":
+                return self._paged(list(world.assignments.values()),
+                                   f"/api/v1/courses/{COURSE}/assignments", q)
+            a = {"id": world.new_id(), **self._data()["assignment"]}
+            world.assignments[a["id"]] = a
+            self._json(200, a)
+
+        def assignment(self, q, aid):
+            a = world.assignments[int(aid)]
+            a.update(self._data()["assignment"])
+            self._json(200, a)
+
+        def file_preflight(self, q):
+            token = secrets.token_hex(8)
+            world.uploads[token] = self._data()
+            self._json(200, {"upload_url": f"{world.files_base}/upload/{token}",
+                             "upload_params": {"key": token, "acl": "private"}})
+
+        def file(self, q, fid):
+            f = world.files.get(int(fid))
+            self._json(200, f) if f else self._json(404, {"errors": [{"message": "not found"}]})
+
+        def media_tracks(self, q, fid):
+            tracks = self._data()
+            if not world.media_ready:
+                return self._send(204)
+            world.tracks[int(fid)] = tracks
+            self._json(200, [{"id": world.new_id(), **t} for t in tracks])
+
+        def rubrics(self, q):
+            if self.command == "GET":
+                return self._paged(list(world.rubrics.values()),
+                                   f"/api/v1/courses/{COURSE}/rubrics", q)
+            data = self._data()
+            rubric = {"id": world.new_id(), **data["rubric"]}
+            world.rubrics[rubric["id"]] = rubric
+            assoc = {"id": world.new_id(), "rubric_id": rubric["id"],
+                     **data["rubric_association"]}
+            world.associations[assoc["id"]] = assoc
+            self._json(200, {"rubric": rubric, "rubric_association": assoc})
+
+        def rubric(self, q, rid):
+            rubric = world.rubrics[int(rid)]
+            rubric.update(self._data()["rubric"])
+            self._json(200, {"rubric": rubric})
+
+        def rubric_associations(self, q):
+            assoc = {"id": world.new_id(), **self._data()["rubric_association"]}
+            world.associations[assoc["id"]] = assoc
+            self._json(200, {"rubric_association": assoc})
+
+        def rubric_association(self, q, aid):
+            assoc = world.associations.get(int(aid))
+            if not assoc:
+                return self._json(404, {"errors": [{"message": "not found"}]})
+            assoc.update(self._data()["rubric_association"])
+            self._json(200, {"rubric_association": assoc})
+
+        ROUTES = [
+            (r"GET /users/self", users_self),
+            (rf"(?:GET|PUT) {C}", course),
+            (r"GET /courses/(\d+)", other_course),
+            (rf"(?:GET|POST) {C}/modules", modules),
+            (rf"PUT {C}/modules/(\d+)", module),
+            (rf"(?:GET|POST) {C}/modules/(\d+)/items", items),
+            (rf"PUT {C}/modules/(\d+)/items/(\d+)", item),
+            (rf"(?:GET|POST) {C}/pages", pages),
+            (rf"(?:GET|PUT) {C}/pages/([^/]+)", page),
+            (rf"(?:GET|POST) {C}/assignment_groups", assignment_groups),
+            (rf"(?:GET|POST) {C}/discussion_topics", discussions),
+            (rf"PUT {C}/discussion_topics/(\d+)", discussion),
+            (rf"(?:GET|POST) {C}/assignments", assignments),
+            (rf"PUT {C}/assignments/(\d+)", assignment),
+            (rf"POST {C}/files", file_preflight),
+            (r"GET /files/(\d+)(?:/create_success)?", file),
+            (r"PUT /media_attachments/(\d+)/media_tracks", media_tracks),
+            (rf"(?:GET|POST) {C}/rubrics", rubrics),
+            (rf"PUT {C}/rubrics/(\d+)", rubric),
+            (rf"POST {C}/rubric_associations", rubric_associations),
+            (rf"PUT {C}/rubric_associations/(\d+)", rubric_association),
+        ]
+
+    class FileHostHandler(Base):
+        """Stands in for the storage host an upload's second step goes to."""
+
+        def do_POST(self):
+            world.storage_uploads += 1
+            raw = self._body()
+            if any(self.headers.get(h) for h in ("Cookie", "X-CSRF-Token", "Authorization")):
+                world.storage_leaks += 1
+                return self._send(400, b"<Error>Only one auth mechanism allowed</Error>",
+                                  "application/xml")
+            token = self.path.rsplit("/", 1)[-1]
+            pre = world.uploads.pop(token, None)
+            if pre is None or f'name="key"\r\n\r\n{token}\r\n'.encode() not in raw:
+                return self._send(403, b"<Error>bad upload</Error>", "application/xml")
+            fid = world.new_id()
+            world.files[fid] = {"id": fid, "display_name": pre["name"], "size": pre["size"],
+                                "folder": pre["parent_folder_path"],
+                                "content-type": pre["content_type"],
+                                "received": len(raw)}
+            api = f"{world.canvas_base}/api/v1/files/{fid}"
+            if pre["content_type"] == "application/pdf":
+                # as Canvas's own file service answers
+                return self._send(201, json.dumps({"location": api}).encode())
+            # as a cloud bucket answers
+            self._send(303, headers=[("Location", f"{api}/create_success?uuid=u{fid}")])
+
+    return CanvasHandler, FileHostHandler
+
+
+def start():
+    """(world, canvas server, storage server), both serving in threads."""
+    world = World()
+    canvas_h, files_h = make_handlers(world)
+    canvas = ThreadingHTTPServer(("127.0.0.1", 0), canvas_h)
+    files = ThreadingHTTPServer(("127.0.0.1", 0), files_h)
+    canvas.daemon_threads = files.daemon_threads = True
+    world.canvas_base = f"http://127.0.0.1:{canvas.server_address[1]}"
+    # a different host name from the Canvas site, as in real life, so a
+    # cookie set by one is never sent to the other
+    world.files_base = f"http://localhost:{files.server_address[1]}"
+    for srv in (canvas, files):
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05},
+                         daemon=True).start()
+    return world, canvas, files

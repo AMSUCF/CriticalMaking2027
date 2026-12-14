@@ -3,7 +3,7 @@
 Course site for ENG 6819 at UCF, taught by Dr. Anastasia Salter. The same Markdown feeds two outputs:
 
 - **GitHub Pages** (public): <https://anastasiasalter.net/CriticalMaking2027>. Plain Jekyll with no remote theme. The quilt look (taken from the instructor's selfie quilt: sunflower, violet, raspberry and lilac fabrics on muslin, a cutting-mat contents list, sewing-button bullets) lives in `_layouts/default.html` and `assets/css/style.scss`. A small script in the layout wraps each `### Week …` heading and its lists into a "quilt block", so keep that heading pattern. Light and dark ("lamplight") themes follow the reader's system setting, with a toggle.
-- **Webcourses (Canvas)**: pushed by the deployer in `canvas/`, which is adapted from HumanitiesAI's. Canvas also gets the **Canvas-only** material, which never goes on the public site:
+- **Webcourses (Canvas)**: pushed by the deployer in `canvas/`, which is adapted from HumanitiesAI's and signs in through a browser window, as CanvasCourseBackup does (no access token). Canvas also gets the **Canvas-only** material, which never goes on the public site:
   - the 12 featured-guest interview videos, with their captions;
   - the copyrighted reading PDFs.
 
@@ -16,7 +16,7 @@ Course site for ENG 6819 at UCF, taught by Dr. Anastasia Salter. The same Markdo
 | `exercises/*.md` | One page per week. Each has a `canvas:` front-matter block (dates, points, discussion title, interview key). The text after `### Discussion` (or `### Submission` in the reflection) becomes the graded discussion or assignment prompt. |
 | `exercises/materials/` | Demo files linked from the exercises (Twine, Tracery, RiTa, remixes). |
 | `img/` | Images used by the exercise pages. |
-| `canvas/` | The deployer, `course.yml`, tests and the deployer README (`canvas/README.md`). |
+| `canvas/` | The deployer, its browser sign-in, `course.yml`, tests and the deployer README (`canvas/README.md`). |
 | `canvas/tools/` | One-off media tools: IMSCC extraction, transcription, OCR redaction, cutting, caption building. |
 | `canvas/media/` | **Gitignored.** Interview originals, edited videos and captions, reading PDFs, cut lists. This folder is the only copy of the media. Back it up, and never commit it. |
 
@@ -35,11 +35,11 @@ See `canvas/README.md`. In short, from the `canvas/` folder:
 
 ```
 ..\.venv\Scripts\python deploy.py --all --dry-run     # previews in canvas/preview/
-..\.venv\Scripts\python deploy.py --all               # creates everything unpublished
+..\.venv\Scripts\python deploy.py --all               # opens a sign-in window, then creates everything unpublished
 ..\.venv\Scripts\python deploy.py --all --publish     # once reviewed; ALWAYS keep --publish from then on
 ```
 
-`canvas/.env` holds `CANVAS_API_URL`, `CANVAS_API_TOKEN` and `CANVAS_COURSE_ID` for the Spring 2027 shell.
+`canvas/.env` holds `CANVAS_URL` and `CANVAS_COURSE_ID` for the Spring 2027 shell. There is no access token: a live run opens Chrome or Edge for you to sign in to Webcourses, then works on that session. The session is kept in the gitignored `canvas/.session.json` until `deploy.py --sign-out`; treat that file like a password.
 
 ## Interview media pipeline
 

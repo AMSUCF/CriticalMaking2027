@@ -1,6 +1,8 @@
 """Deploy ENG 6819 Critical Making to Canvas from the Jekyll course site.
 
-Run from canvas/. See README.md.
+Run from canvas/. See README.md. There is no access token: a live run signs
+in through a Chrome or Edge window (browser_login.py) and works on that
+signed-in session (canvas_session.py, canvas_client.py).
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ import re
 import sys
 from datetime import date, datetime, time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import frontmatter
 import yaml
@@ -170,17 +173,77 @@ def _course_root(cfg: dict) -> Path:
                      f"from canvas/")
 
 
-ENV_KEYS = ("CANVAS_API_URL", "CANVAS_API_TOKEN", "CANVAS_COURSE_ID")
+ENV_KEYS = ("CANVAS_URL", "CANVAS_COURSE_ID")
 
 
-def _load_env() -> None:
+def _load_env() -> tuple[str, str]:
+    """(Canvas address, course id) from canvas/.env. Neither is a secret:
+    signing in happens in the browser."""
     env = Path.cwd() / ".env"
     load_dotenv(env)
-    lacking = [k for k in ENV_KEYS if not os.environ.get(k)]
+    # CANVAS_API_URL is the name older .env files use for the address
+    url = os.environ.get("CANVAS_URL") or os.environ.get("CANVAS_API_URL")
+    course = os.environ.get("CANVAS_COURSE_ID")
+    lacking = [k for k, v in zip(ENV_KEYS, (url, course)) if not v]
     if lacking:
         where = env if env.exists() else f"{env} (there is no such file)"
         raise SystemExit(f"{', '.join(lacking)} not set: put "
                          f"{'it' if len(lacking) == 1 else 'them'} in {where}")
+    if os.environ.get("CANVAS_API_TOKEN"):
+        print("[note] CANVAS_API_TOKEN is no longer used: delete that line from .env")
+    parts = urlsplit(url.strip())
+    local = parts.hostname in ("127.0.0.1", "localhost")       # the tests' fake Canvas
+    if not parts.hostname or parts.scheme != "https" and not (local and parts.scheme == "http"):
+        raise SystemExit(f"CANVAS_URL in {env} must be the https:// address of the "
+                         f"Canvas site, such as https://webcourses.ucf.edu, not {url!r}")
+    # the site alone: a pasted course link still works
+    return f"{parts.scheme}://{parts.netloc}", course
+
+
+def _connect(cfg: dict, args, doing: str = "deploying to"):
+    """Sign in to Canvas (or pick up the saved session) and open the course.
+    Returns (client, course id, Canvas address, save_session)."""
+    base, course_id = _load_env()
+    import requests
+    import canvas_session
+    from canvas_client import CanvasClient
+    remember = not args.no_save_session
+    try:
+        cookies, user = canvas_session.connect(base, fresh=args.sign_in, remember=remember)
+    except canvas_session.SignInError as e:
+        raise SystemExit(f"could not sign in to Canvas: {e}")
+    except requests.RequestException as e:
+        raise SystemExit(f"could not reach Canvas at {base}: {e}")
+
+    def reauth():
+        print("[sign-in] Canvas has ended the session; sign in again to carry on")
+        return canvas_session.connect(base, fresh=True, remember=remember)[0]
+
+    client = CanvasClient(base, course_id, cookies, reauth=reauth)
+
+    def save_session():
+        if remember:
+            canvas_session.save(base, client.cookies(), user)
+
+    try:
+        info = client.course_info()
+    except requests.HTTPError as e:
+        code = getattr(e.response, "status_code", None)
+        hint = ("; this Canvas account may not open that course: check CANVAS_COURSE_ID "
+                "in .env, or sign in as its instructor (--sign-in)" if code in (401, 403)
+                else "; no such course: check CANVAS_COURSE_ID in .env" if code == 404
+                else "")
+        raise SystemExit(f"could not read the Canvas course (HTTP {code}){hint}")
+    except requests.RequestException as e:
+        raise SystemExit(f"could not reach Canvas at {base}: {e}")
+    except canvas_session.SignInError as e:
+        raise SystemExit(f"could not sign in to Canvas: {e}")
+    print(f"{doing}: {info.get('name')} ({info.get('course_code')})")
+    want = cfg.get("expect_course_code")
+    if want and str(want) not in (info.get("course_code") or ""):
+        raise SystemExit(f"course_code {info.get('course_code')!r} does not contain "
+                         f"{str(want)!r}; wrong CANVAS_COURSE_ID?")
+    return client, course_id, base, save_session
 
 
 def _resolve_stem(name: str, cfg: dict) -> str:
@@ -209,7 +272,20 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true",
                     help="also redeploy modules (and Activity Verification) that "
                          "have already opened")
+    ap.add_argument("--sign-in", action="store_true",
+                    help="sign in to Canvas in a new browser window even if the "
+                         "saved session is still good; alone, just checks the course")
+    ap.add_argument("--sign-out", action="store_true",
+                    help="end the saved Canvas session and delete it")
+    ap.add_argument("--no-save-session", action="store_true",
+                    help="keep the signed-in session in memory only: don't read "
+                         "or write .session.json")
     args = ap.parse_args(argv)
+
+    if args.sign_out:
+        import canvas_session
+        canvas_session.sign_out()
+        return 0
 
     cfg = yaml.safe_load(Path("course.yml").read_text(encoding="utf-8"))
     cfg.setdefault("extra", [])
@@ -225,8 +301,13 @@ def main(argv=None) -> int:
         stems = cfg["weeks"] + cfg["extra"]
     elif args.week:
         stems = [_resolve_stem(args.week, cfg)]
+    elif args.sign_in:
+        # sign in and name the course, to check the connection before a deploy
+        _, _, _, save_session = _connect(cfg, args, doing="signed in; the course is")
+        save_session()
+        return 0
     else:
-        ap.error("pass --all or --week NAME")
+        ap.error("pass --all or --week NAME (or --sign-in / --sign-out)")
 
     syl_path = root / cfg["syllabus_file"]
     syllabus_md = frontmatter.load(str(syl_path)).content
@@ -320,34 +401,18 @@ def main(argv=None) -> int:
                 print(f"[dry-run] course image: {cfg['course_image']}")
         return 0
 
-    _load_env()
     import requests
-    from canvas_client import CanvasClient
-    client = CanvasClient(os.environ["CANVAS_API_URL"], os.environ["CANVAS_API_TOKEN"],
-                          os.environ["CANVAS_COURSE_ID"])
-    try:
-        info = client.course_info()
-    except requests.HTTPError as e:
-        code = getattr(e.response, "status_code", None)
-        hint = ("; Canvas token rejected (expired?); put a fresh CANVAS_API_TOKEN "
-                "in .env" if code == 401
-                else "; no such course: check CANVAS_COURSE_ID in .env" if code == 404
-                else "")
-        raise SystemExit(f"could not read the Canvas course (HTTP {code}){hint}")
-    print(f"deploying to: {info.get('name')} ({info.get('course_code')})")
-    want = cfg.get("expect_course_code")
-    if want and str(want) not in (info.get("course_code") or ""):
-        raise SystemExit(f"course_code {info.get('course_code')!r} does not contain "
-                         f"{str(want)!r}; wrong CANVAS_COURSE_ID?")
+    import canvas_session
+    client, course_id, base, save_session = _connect(cfg, args)
 
-    course_path = f"/courses/{os.environ['CANVAS_COURSE_ID']}"
-    api_base = os.environ["CANVAS_API_URL"].rstrip("/") + "/api/v1"
+    course_path = f"/courses/{course_id}"
+    api_base = f"{base}/api/v1"
     state = _load_state()
     try:
         media = assets.Media(cfg, Path("."), client, state)
         try:
             media.sync(present, keys)
-        except requests.HTTPError as e:
+        except requests.RequestException as e:
             raise SystemExit(f"media upload failed: {e}")
         plans = [plan_week(s, root, cfg, syllabus_md, media, course_path, api_base)
                  for s in present]
@@ -360,10 +425,15 @@ def main(argv=None) -> int:
                     client.set_course_image(fid)
                     state["course_image_id"] = fid
                     print("deployed: course image")
-            except requests.HTTPError as e:
+            except requests.RequestException as e:
                 raise SystemExit(f"deploy failed at 'course image': {e}")
+    except canvas_session.SignInError as e:
+        # the session ended part-way and signing in again didn't happen
+        raise SystemExit(f"could not sign in to Canvas: {e}; run it again: every "
+                         f"write is an upsert")
     finally:
         _save_state(state)
+        save_session()
     return 0
 
 
@@ -460,7 +530,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
                                          state["activity_verification_id"], pos)
                 pos += 1
             print(f"deployed: {p['module']}")
-        except requests.HTTPError as e:
+        except requests.RequestException as e:
             raise SystemExit(f"deploy failed at '{name}': {e}")
 
     if args.all:
@@ -468,7 +538,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
             state["syllabus_url"] = page(
                 "Syllabus", apply_canvas_style(render_html(syllabus_md, cfg["site_base"])),
                 state.get("syllabus_url"))
-        except requests.HTTPError as e:
+        except requests.RequestException as e:
             raise SystemExit(f"deploy failed at 'Syllabus': {e}")
         print("deployed: Syllabus page")
 

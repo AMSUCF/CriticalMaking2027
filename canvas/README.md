@@ -9,7 +9,9 @@ assignments, and adds the Canvas-only material — interview videos and reading
 PDFs — that is never committed or put on the public site.
 
 Adapted from the HumanitiesAI deployer: same upsert-by-id/title design, same
-freeze rules, same dry-run previews.
+freeze rules, same dry-run previews. It has **no access token**: it signs in
+through a browser window, the way CanvasCourseBackup does (see
+[Signing in](#signing-in)).
 
 ## Setup
 
@@ -27,16 +29,15 @@ the deployer only uses `.venv`.)
 Edit `canvas/.env`:
 
 ```
-CANVAS_API_URL=https://webcourses.ucf.edu
-CANVAS_API_TOKEN=paste-token-here
+CANVAS_URL=https://webcourses.ucf.edu
 CANVAS_COURSE_ID=000000
 ```
 
-Token: Webcourses **Account → Settings → Approved Integrations → + New Access
-Token** (Canvas shows it once). `CANVAS_COURSE_ID` is the number in the course
-URL. The token is sent as a Bearer header to Canvas only; it is never sent to
-the file-storage host during uploads. `canvas/.env` is gitignored — never
-commit it.
+`CANVAS_COURSE_ID` is the number in the course URL. Neither value is a
+secret. A `.env` from before the change still works (it calls the address
+`CANVAS_API_URL`); delete its `CANVAS_API_TOKEN` line, which nothing reads,
+and delete the token itself in Webcourses (**Account → Settings → Approved
+Integrations**) if it is still listed there.
 
 Run everything **from `canvas/`**:
 
@@ -45,16 +46,54 @@ cd canvas
 ..\.venv\Scripts\python deploy.py --all --dry-run
 ```
 
+## Signing in
+
+Canvas access tokens are being retired, so the deployer doesn't use one. A
+live run (anything without `--dry-run`) signs in like this:
+
+1. It opens Chrome or Edge at the Webcourses sign-in page, in a new,
+   temporary profile, so your usual browser isn't touched. Sign in there the
+   way you always do (NID, multi-factor). Nothing is typed or clicked for
+   you, and your password never passes through the deployer.
+2. When Canvas shows you as signed in, the deployer reads that window's
+   Canvas cookies through the browser's DevTools interface (the one
+   Playwright uses), closes the window and deletes the profile.
+3. Every request then carries those cookies and, for anything that changes
+   the course, the CSRF header Canvas requires: what Canvas's own pages
+   send. The cookies only ever go to the Canvas site, never to the
+   file-storage host during uploads.
+
+The signed-in session is saved in `canvas/.session.json`, so the usual run of
+dry run → deploy → review → `--publish` asks you to sign in once. When Canvas
+ends the session, the next run opens the window again; if that happens in the
+middle of a run, the window opens then, and the run carries on afterwards.
+
+**`canvas/.session.json` is a signed-in session: whoever holds it is you, in
+Canvas, until it ends.** It is gitignored. Never commit it or share it.
+
+- `deploy.py --sign-in` on its own signs in and prints the course name: a
+  quick check of the address, the course id and your access. With `--all` or
+  `--week` it forces a fresh sign-in first.
+- `deploy.py --sign-out` signs out of Canvas and deletes the saved session.
+- `--no-save-session` keeps the session in memory for that run only, and
+  reads and writes no file.
+
+You need Chrome, Edge or Brave. If yours isn't found, set `CANVAS_BROWSER` to
+the path of its program file.
+
 ## Flags
 
 | Flag | Effect |
 | --- | --- |
 | `--all` | Every stem in `weeks` + `extra`, the break modules, the Syllabus page, and (with Week One) the Welcome page and Activity Verification. |
 | `--week NAME` | One week: a full stem (`exercises/one_selfie`) or its last part (`one_selfie`). |
-| `--dry-run` | No Canvas calls and no credentials needed. Writes `preview/*.html` (`one_selfie.html`, `one_selfie-readings.html`, `one_selfie-discussion.html`, `reflection-assignment.html`, `welcome.html`, `syllabus.html`) and prints a one-line summary per module. Missing media is reported; uploaded-file ids show as `FILE-<name>`. |
+| `--dry-run` | No Canvas calls and no sign-in. Writes `preview/*.html` (`one_selfie.html`, `one_selfie-readings.html`, `one_selfie-discussion.html`, `reflection-assignment.html`, `welcome.html`, `syllabus.html`) and prints a one-line summary per module. Missing media is reported; uploaded-file ids show as `FILE-<name>`. |
 | `--publish` | Create/update everything as **published** (default: unpublished). |
 | `--force` | Also redeploy modules (and Activity Verification, and break modules) that have already opened. Without it, live content is frozen (below). |
 | `--simple-syllabus` | Write `preview/simple_syllabus.html`: `index.md` split into `## ` sections for pasting into Simple Syllabus. |
+| `--sign-in` | Sign in through a new browser window even if the saved session is still good. Alone: sign in, name the course, deploy nothing. |
+| `--sign-out` | Sign out of Canvas and delete `.session.json`. |
+| `--no-save-session` | Don't read or write `.session.json`: sign in for this run only. |
 
 ## What gets deployed
 
@@ -217,8 +256,9 @@ embed.
 
 1. **Dry run.** `deploy.py --all --dry-run`; read the summary and skim
    `preview/`.
-2. **Deploy unpublished.** `deploy.py --all` — creates everything,
-   unpublished, and uploads the media (the first run takes a while).
+2. **Deploy unpublished.** `deploy.py --all` — opens the sign-in window,
+   then creates everything, unpublished, and uploads the media (the first
+   run takes a while).
 3. **Review in Canvas** (modules, pages, videos, captions, rubric, dates).
 4. **Publish.** `deploy.py --all --publish`.
 
@@ -246,6 +286,9 @@ that fails part-way. Without it, every upsert falls back to matching by exact
 title, so deleting it is safe but re-uploads all media (the file hashes are
 lost) — back it up rather than delete it.
 
+`canvas/.session.json` (also gitignored) is separate: it holds only the
+saved sign-in, and deleting it just means signing in again.
+
 The rubric is created once (with the first exercise that asks for it) and
 then associated with each exercise's assignment for grading. Editing the
 rubric in `course.yml` updates it in Canvas on the next deploy. Its total
@@ -259,13 +302,30 @@ without using it for grading.
 .venv\Scripts\python -m pytest canvas
 ```
 
-from the repo root. The suite uses `responses` and fake clients only — no
-network — and its own fixture course in `canvas/tests/fixtures/course/`, so it
-doesn't depend on the real `index.md` or exercises.
+from the repo root. Nothing in the suite touches the network or the real
+course: it has its own fixture course in `canvas/tests/fixtures/course/`, and
+its own fake Canvas.
+
+- `tests/mock_canvas.py` is a small Canvas on `127.0.0.1` that treats a
+  browser session as Canvas does: 401 without the session cookie, 422
+  without the CSRF header, `while(1);` in front of the JSON. `test_live_http.py`
+  runs whole deploys against it.
+- `test_browser_login.py` signs in to it through the real Chrome or Edge on
+  this computer, headless and in a throwaway profile. Those tests are skipped
+  if no browser is found; leave them out with `-m "not real_browser"`.
+- The rest use `responses` and fake clients.
 
 ## Troubleshooting
 
-- **401** — token missing/expired: make a new one and update `canvas/.env`.
-- **404** — wrong `CANVAS_COURSE_ID`, or no access to the course.
+- **"signing in needs Google Chrome or Microsoft Edge"** — install Chrome, or
+  set `CANVAS_BROWSER` to your browser's path.
+- **The window is open but the run doesn't move on** — it waits (up to 20
+  minutes) until that window is signed in to Webcourses; finish there, as far
+  as the Dashboard. Closing the window ends the run.
+- **401 reading the course** — the account you signed in with can't open that
+  course: check `CANVAS_COURSE_ID`, or `--sign-in` as its instructor.
+- **404** — wrong `CANVAS_COURSE_ID`.
+- **422 "Invalid Authenticity Token"** — the saved session has gone stale in
+  a way Canvas didn't report as signed out: `--sign-in` for a fresh one.
 - **Failed part-way** — rerun; every write is an idempotent upsert.
 - **`zoneinfo` errors on Windows** — reinstall requirements (`tzdata`).

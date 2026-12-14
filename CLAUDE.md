@@ -11,5 +11,6 @@
   - The prose in `index.md`: schedule headers, Contents anchor slugs, grading table.
   - Keep them in sync. Schedule headers must start `### Week <Number>: …`, because the layout's quilt-block script, the CSS and the deployer's readings extraction depend on it. The site has no remote theme; all styling is in `_layouts/default.html` and `assets/css/style.scss` (plain CSS: avoid Sass `min()`/`max()`).
 - **Quinn Daedal.** Always use this name for the Week Nine guest. Their former name must not appear anywhere: content, captions, file names or commit messages.
+- **Canvas sign-in.** There is no API token. A live deploy opens a Chrome/Edge window for the instructor to sign in (`canvas/browser_login.py`), then works on that session's cookies plus Canvas's CSRF header (`canvas/canvas_client.py`). The saved session, `canvas/.session.json`, is gitignored and as secret as a password: never commit it, print it or copy it elsewhere.
 - **Deploy order.** Dry run first. Once a course is published, every redeploy needs `--publish`, or pages revert to unpublished. Modules whose start date has passed are frozen unless `--force`.
-- **Tests.** Run `.venv\Scripts\python -m pytest canvas`. Media tools use a separate `.venv-media`.
+- **Tests.** Run `.venv\Scripts\python -m pytest canvas`. Some open the local Chrome/Edge headless against a fake Canvas (`-m "not real_browser"` leaves them out). Media tools use a separate `.venv-media`.

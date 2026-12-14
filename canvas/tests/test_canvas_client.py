@@ -4,14 +4,25 @@ from urllib.parse import parse_qsl
 import pytest
 import requests
 import responses
+import canvas_client
 from canvas_client import CanvasClient, _MultipartFile
 
 API = "https://canvas.test"
 COURSE = f"{API}/api/v1/courses/42"
+CSRF = "csrf+token/with=odd&chars"
+
+
+def cookies(session="s1", csrf=CSRF):
+    """A signed-in session as the browser reports it; the CSRF cookie is
+    URL-encoded, as Canvas sets it."""
+    from urllib.parse import quote
+    both = {"domain": "canvas.test", "path": "/", "secure": True, "expires": None}
+    return [{"name": "canvas_session", "value": session, "httpOnly": True, **both},
+            {"name": "_csrf_token", "value": quote(csrf, safe=""), "httpOnly": False, **both}]
 
 
 def c42(**kw):
-    return CanvasClient(API, "tok", "42", **kw)
+    return CanvasClient(API, "42", cookies(), **kw)
 
 
 def sent(call):
@@ -189,8 +200,11 @@ def test_upload_file_three_step_streams_the_file(tmp_path):
     assert pre == {"name": "FAN - ESC masks.pdf", "size": 5004,
                    "content_type": "application/pdf", "parent_folder_path": "Readings",
                    "on_duplicate": "overwrite"}
+    assert responses.calls[0].request.headers["X-CSRF-Token"] == CSRF
     up = responses.calls[1].request
-    assert "Authorization" not in up.headers       # never send the token to the upload host
+    # never send the session to the upload host
+    assert not {"Cookie", "X-CSRF-Token", "Authorization"} & set(up.headers)
+    assert "canvas_session=s1" in responses.calls[2].request.headers["Cookie"]
     assert up.headers["Content-Type"].startswith("multipart/form-data; boundary=")
     # (responses reads the stream to record it)
     body = up.body if isinstance(up.body, bytes) else up.body.read()
@@ -352,3 +366,168 @@ def test_set_course_image_puts_image_id():
     responses.put(COURSE, json={"id": 42, "image_id": "55"})
     c42().set_course_image(55)
     assert sent(responses.calls[0]) == {"course": {"image_id": 55}}
+
+
+# --- the signed-in session ---------------------------------------------------------
+
+@responses.activate
+def test_requests_carry_the_session_and_no_token():
+    responses.get(COURSE, json={"name": "N"})
+    responses.put(COURSE, json={"id": 42})
+    c = c42()
+    c.course_info()
+    c.set_course_image(55)
+    read, write = (call.request for call in responses.calls)
+    for req in (read, write):
+        assert "canvas_session=s1" in req.headers["Cookie"]
+        assert "Authorization" not in req.headers
+        assert req.headers["User-Agent"].startswith("CanvasCourseDeployer/")
+    assert "X-CSRF-Token" not in read.headers           # only changes need it
+    assert write.headers["X-CSRF-Token"] == CSRF        # the cookie's value, decoded
+
+
+@responses.activate
+def test_while1_guard_is_stripped_on_every_page():
+    responses.get(f"{COURSE}/modules", body='while(1);[{"id": 1, "name": "A"}]',
+                  content_type="application/json",
+                  headers={"Link": f'<{COURSE}/modules?page=2>; rel="next"'})
+    responses.get(f"{COURSE}/modules?page=2", body='while(1);[{"id": 2, "name": "B"}]',
+                  content_type="application/json")
+    responses.put(f"{COURSE}/modules/2", body='while(1);{"id": 2}',
+                  content_type="application/json")
+    assert c42().upsert_module("B") == 2
+
+
+@responses.activate
+def test_csrf_follows_the_cookie_canvas_refreshes():
+    from urllib.parse import quote
+    responses.get(COURSE, json={"name": "N"},
+                  headers={"Set-Cookie": f"_csrf_token={quote('new/one', safe='')}; Path=/"})
+    responses.put(COURSE, json={"id": 42})
+    c = c42()
+    c.course_info()
+    c.set_course_image(55)
+    assert responses.calls[1].request.headers["X-CSRF-Token"] == "new/one"
+    assert {x["name"]: x["value"] for x in c.cookies()}["_csrf_token"] == quote("new/one", safe="")
+
+
+UNAUTHENTICATED = {"status": "unauthenticated",
+                   "errors": [{"message": "user authorization required"}]}
+
+
+@responses.activate
+def test_ended_session_signs_in_again_and_resends_the_call():
+    responses.put(COURSE, status=401, json=UNAUTHENTICATED)
+    responses.put(COURSE, json={"id": 42})
+    asked = []
+
+    def reauth():
+        asked.append(1)
+        return cookies("s2", "second")
+
+    c42(reauth=reauth).set_course_image(55)
+    first, second = (call.request for call in responses.calls)
+    assert asked == [1]
+    assert "canvas_session=s1" in first.headers["Cookie"]
+    assert "canvas_session=s2" in second.headers["Cookie"] and "s1" not in second.headers["Cookie"]
+    assert second.headers["X-CSRF-Token"] == "second"
+    assert json.loads(second.body) == {"course": {"image_id": 55}}
+
+
+@responses.activate
+def test_ended_session_is_asked_about_once_only():
+    for _ in range(2):
+        responses.get(COURSE, status=401, json=UNAUTHENTICATED)
+    asked = []
+    with pytest.raises(requests.HTTPError, match="401"):
+        c42(reauth=lambda: asked.append(1) or cookies("s2")).course_info()
+    assert asked == [1] and len(responses.calls) == 2
+    responses.get(COURSE, status=401, json=UNAUTHENTICATED)
+    with pytest.raises(requests.HTTPError, match="401"):
+        c42().course_info()                             # no reauth: a plain error
+
+
+@responses.activate
+def test_not_allowed_is_not_mistaken_for_signed_out():
+    # Canvas also says 401 to a signed-in person who may not do something
+    # (and for a video it hasn't processed): no second sign-in for those
+    responses.get(COURSE, status=401, json={"status": "unauthorized"})
+    url = f"{API}/api/v1/media_attachments/7/media_tracks"
+    responses.put(url, status=401, json={"status": "unauthorized"})
+    responses.put(url, json=[{"id": 1}])
+    c = c42(reauth=lambda: pytest.fail("signed in again"), sleep=lambda s: None)
+    with pytest.raises(requests.HTTPError, match="401"):
+        c.course_info()
+    assert c.set_media_tracks(7, TRACKS) == [{"id": 1}]
+
+
+@responses.activate
+def test_a_change_is_never_followed_to_another_address():
+    # followed, the PUT would become a GET and take the CSRF header along
+    responses.put(COURSE, status=302, headers={"Location": "https://elsewhere.test/x"})
+    responses.get("https://elsewhere.test/x", json={"id": 1})
+    with pytest.raises(requests.HTTPError, match="other than data"):
+        c42().set_course_image(55)
+    assert len(responses.calls) == 1
+    # reads may be: the cookies stay behind (the jar is per site), and there
+    # is no CSRF header on a read
+    responses.get(COURSE, status=302, headers={"Location": "https://elsewhere.test/x"})
+    assert c42().course_info() == {"id": 1}
+    moved = responses.calls[-1].request
+    assert "Cookie" not in moved.headers and "X-CSRF-Token" not in moved.headers
+
+
+@responses.activate
+def test_write_without_csrf_cookie_is_refused_before_sending():
+    c = CanvasClient(API, "42", cookies()[:1])
+    with pytest.raises(requests.HTTPError, match="--sign-in"):
+        c.set_course_image(55)
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_web_page_instead_of_data_is_a_clear_error():
+    responses.get(COURSE, body="<html>Log in</html>", content_type="text/html")
+    with pytest.raises(requests.HTTPError, match="sign-in page"):
+        c42().course_info()
+
+
+@responses.activate
+def test_whoami():
+    url = f"{API}/api/v1/users/self"
+    responses.get(url, body='while(1);{"id": 1, "name": "Test Professor"}',
+                  content_type="application/json")
+    responses.get(url, status=401, json=UNAUTHENTICATED)
+    responses.get(url, status=302, headers={"Location": f"{API}/login"})
+    responses.get(url, body="<html>Log in</html>", content_type="text/html")
+    responses.get(url, status=503)
+    assert canvas_client.whoami(API, cookies())["name"] == "Test Professor"
+    assert "canvas_session=s1" in responses.calls[0].request.headers["Cookie"]
+    for _ in range(3):
+        assert canvas_client.whoami(API, cookies()) is None
+    with pytest.raises(requests.HTTPError):               # Canvas down: not "signed out"
+        canvas_client.whoami(API, cookies())
+
+
+def test_cookies_only_go_back_to_the_site_that_set_them():
+    s = requests.Session()
+    canvas_client.set_cookies(s, cookies() + [
+        {"name": "sso", "value": "x", "domain": ".ucf.edu", "path": "/", "secure": True},
+        {"name": "old", "value": "x", "domain": "canvas.test", "path": "/", "expires": 1}])
+
+    def sent(url):
+        return s.prepare_request(requests.Request("GET", url)).headers.get("Cookie", "")
+
+    assert "canvas_session=s1" in sent(f"{API}/api/v1/users/self")
+    assert "old=" not in sent(f"{API}/x")                 # expired
+    assert sent("https://inst-fs.example/upload") == ""
+    assert sent("https://my.ucf.edu/") == "sso=x"
+    assert sent("http://canvas.test/") == ""              # secure cookies need https
+    back = canvas_client.cookie_list(s)
+    assert {"name": "canvas_session", "value": "s1", "domain": "canvas.test", "path": "/",
+            "secure": True, "httpOnly": True, "expires": None} in back
+    assert canvas_client.csrf_token(back, "canvas.test") == CSRF
+    assert canvas_client.csrf_token(back, "elsewhere.test") is None
+    assert canvas_client.cookie_is_for("webcourses.ucf.edu", {"domain": ".ucf.edu"})
+    assert not canvas_client.cookie_is_for("ucf.edu.evil.test", {"domain": ".ucf.edu"})
+    assert not canvas_client.cookie_is_for("webcourses.ucf.edu", {"domain": ""})
