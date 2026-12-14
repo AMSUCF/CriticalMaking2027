@@ -85,8 +85,15 @@ class Media:
     """Resolves (dry run) or uploads (live) the media for the stems being
     deployed. `pdfs(stem)` and `video_id(key)` answer for the planner."""
 
-    def __init__(self, cfg, base: Path, client=None, state=None):
+    def __init__(self, cfg, base: Path, client=None, state=None, warn=_warn_missing,
+                 before_upload=None, after_upload=None):
+        """warn(rel, what) is told of each listed file that isn't there;
+        before_upload() / after_upload() run around every upload (a deploy
+        uses them to stop when asked and to save what it has learned)."""
         self.cfg, self.base, self.client = cfg, Path(base), client
+        self.warn = warn
+        self.before_upload = before_upload or (lambda: None)
+        self.after_upload = after_upload or (lambda: None)
         self.state = state if state is not None else {}
         self.files = self.state.setdefault("files", {}) if client else {}
         self._pdfs, self._videos = {}, {}
@@ -137,7 +144,7 @@ class Media:
     def _file(self, rel, kind):
         path = self.base / rel
         if not path.is_file():
-            _warn_missing(rel, kind)
+            self.warn(rel, kind)
             return None
         if not self.live:
             return f"FILE-{path.name}"
@@ -151,17 +158,19 @@ class Media:
             rec.update(size=st.st_size, mtime=st.st_mtime)
             return rec["id"]
         ctype = TYPES.get(path.suffix.lower(), "application/octet-stream")
+        self.before_upload()
         print(f"uploading: {rel} ({st.st_size // (1024 * 1024)} MB)")
         out = self.client.upload_file(path, FOLDERS[kind], ctype)
         self.files[rel] = {"id": out["id"], "sha256": sha,
                            "size": st.st_size, "mtime": st.st_mtime}
         print(f"uploaded: {rel} -> file {out['id']}")
+        self.after_upload()
         return out["id"]
 
     def _captions(self, key, video_id, rel):
         path = self.base / rel
         if not path.is_file():
-            _warn_missing(rel, "captions")
+            self.warn(rel, "captions")
             return
         if not self.live:
             return

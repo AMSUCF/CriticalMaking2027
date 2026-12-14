@@ -169,10 +169,13 @@ def _remove_profile(profile: str, say) -> None:
 
 # --- the sign-in flow ----------------------------------------------------------
 
-def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
+def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT, cancel=None):
     """Open a browser window, wait for the person to sign in, and return
     (cookies, user): the Canvas session's cookies and Canvas's record of
-    who signed in. Anything that stops that is a SignInError."""
+    who signed in. Anything that stops that is a SignInError; so is
+    `cancel()` (asked while waiting) turning true, which closes the window."""
+    cancel = cancel or (lambda: False)
+    called_off = SignInError("the sign-in was stopped before it finished.")
     base = base_url.rstrip("/")
     host = urlsplit(base).hostname
     try:
@@ -223,6 +226,8 @@ def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
             lines = _port_lines(port_file)
             if len(lines) >= 2:
                 break
+            if cancel():
+                raise called_off
             if proc.poll() is not None:
                 raise SignInError(f"{browser_name} closed before the sign-in page loaded. "
                                   "Please try again.")
@@ -244,6 +249,8 @@ def sign_in(base_url: str, say=print, timeout: float = SIGN_IN_TIMEOUT):
         deadline = time.time() + timeout
         while time.time() < deadline:
             time.sleep(POLL)
+            if cancel():
+                raise called_off
             if proc.poll() is not None:
                 raise closed
             try:

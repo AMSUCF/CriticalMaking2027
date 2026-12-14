@@ -278,6 +278,8 @@ class FakeCanvas:
         return known_id or self._id()
     def add_to_module(self, module_id, kind, ref, position=None):
         self.calls.append(("item", module_id, kind, ref, position))
+    def set_module_text(self, module_id, text):
+        self.calls.append(("item", module_id, "SubHeader", text, 1))
     def upload_file(self, path, folder, ctype):
         self.calls.append(("upload", path.name, folder, ctype)); return {"id": self._id()}
     def set_media_tracks(self, attachment_id, tracks):
@@ -318,7 +320,7 @@ def _live(monkeypatch, canvas, fake, state=None):
         (canvas / ".state.json").write_text(json.dumps(state), encoding="utf-8")
     fake.signins, fake.built, fake.saved = [], [], []
 
-    def connect(base, fresh=False, remember=True):
+    def connect(base, fresh=False, remember=True, **kw):
         fake.signins.append((base, fresh, remember))
         return SIGNED_IN, {"id": 1, "name": "Test Professor"}
 

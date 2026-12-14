@@ -13,6 +13,10 @@ freeze rules, same dry-run previews. It has **no access token**: it signs in
 through a browser window, the way CanvasCourseBackup does (see
 [Signing in](#signing-in)).
 
+There are two ways to run it: the **[Update Canvas page](#the-update-canvas-page)**,
+which shows what has changed since the last update and sends it with a
+button, and the command line (`deploy.py`), which the page runs for you.
+
 ## Setup
 
 From the **repository root**:
@@ -45,6 +49,126 @@ Run everything **from `canvas/`**:
 cd canvas
 ..\.venv\Scripts\python deploy.py --all --dry-run
 ```
+
+## The Update Canvas page
+
+Double-click **`canvas\update-canvas.bat`**, or from `canvas/` run:
+
+```
+..\.venv\Scripts\python gui.py
+```
+
+A console window stays open (that is the program) and a page opens in your
+browser. Keep the console open while you use the page; **Close Update
+Canvas** at the foot of the page, or Ctrl+C in the console, ends it.
+Starting it a second time reopens the page that is already running.
+
+### What it shows
+
+The page reads the course files, compares them with what was last sent to
+Canvas, and says what to do at the top:
+
+| The page says | Meaning | The suggested button |
+| --- | --- | --- |
+| **Canvas is up to date.** | Nothing has changed since the last update. | none |
+| **Only Week Five: Map has changed.** | One part differs. | **Update Week Five: Map** |
+| **4 parts of the course have changed.** | A few differ; they are listed. | **Update these 4** |
+| **The whole course needs updating.** | Every week not yet open to students differs: usually a change to something shared (the rubric, the page band), or going from Draft to Published. | **Update the entire course** |
+| **Nothing has gone to Canvas yet.** | A new course shell. | **Send the entire course** |
+| **There is no record yet of what Canvas has.** | The course was deployed before this page existed (see [The first time](#the-first-time)). | **Update the entire course** |
+| **Nothing to send, but changes are waiting.** | The only changes are in weeks already open to students (below). | none |
+
+**Update the entire course** is always there as the second button, and an
+update can always be run again: every write replaces what is there. **Check
+again** re-reads the files; so does coming back to the page from your editor.
+
+Below that, every week, break module, the Syllabus page and the course image
+has a row with one of:
+
+- **Up to date**: what was last sent is what the files say now.
+- **Changed**: with the parts that differ and the file each comes from
+  (for example *Overview page · exercises/four_maps.md* or *Dates and
+  points*). **See changes** shows the wording that changed (the old struck
+  through, the new highlighted), the dates and points that moved, the files
+  that were added or replaced, and the page as Canvas will show it.
+- **Not in Canvas yet**: never sent.
+- **No record yet**: in Canvas, but sent before the record was kept.
+- **Can't be read**: the file has a problem (the row says what); fix it and
+  come back to the page.
+
+A row that needs sending has its own **Update** button, so any one week can
+go by itself. A row that is up to date can still be sent again from **Look
+inside**.
+
+What counts as a change is *what the deployer would send*, so the page
+follows a change to wherever it lands. A new reading under Week Three in
+`index.md` marks Week Three (its Readings + Interview page) and the Syllabus
+page; a rubric edit in `course.yml` marks every exercise that uses the
+rubric; a re-exported video marks its week's Files.
+
+### Draft or Published
+
+The switch under the buttons is the deployer's `--publish`: **Draft** sends
+everything unpublished, **Published** sends it visible to students. The page
+remembers the last choice, and treats it as part of the comparison: turn a
+Draft course to Published and every part shows as *Not published yet*,
+because each one has to be sent again to be published. Sending a part of a
+published course as Draft would hide it from students; the page warns before
+doing that.
+
+### Weeks already open to students
+
+A week that has opened is marked **Open to students** and is left alone:
+**Update the entire course** passes over it, and its changes are listed as
+waiting. To send a deliberate fix, use that row's **Update anyway…** (or tick
+*Also update the weeks already open* when updating the entire course). That
+is the deployer's `--force`.
+
+### While it runs
+
+Pressing an update button shows what will be sent and asks you to confirm.
+If Canvas wants a sign-in, the page says so and a browser window opens for
+it ([Signing in](#signing-in)). Then the page shows each module as it goes,
+with the deployer's full output under *Everything the deployer said*.
+**Stop** ends the run before the next module: what has gone to Canvas stays
+there and is on record, so the page then shows exactly what is left.
+
+### The first time
+
+In a course that was deployed before this page existed, every row says **No
+record yet**. Either **Update the entire course** once, which starts the
+record, or, if you know Canvas already has what the files say, choose
+**Canvas already matches my files**: that records the files as they are now
+without sending anything. Only the second depends on your word: a week that
+did differ would be shown as up to date until its file next changes.
+
+### What it cannot see
+
+The record is of what *was sent*, not of what Canvas holds now. An edit made
+by hand in Canvas (or by a co-instructor) is invisible to the page, and the
+next update of that week replaces it. The deployer's rules for what it keeps
+still apply: a hand-embedded interview video survives
+([below](#hand-uploading-an-interview-fallback)).
+
+### What it keeps and who can reach it
+
+- `canvas/.deployed.json` (gitignored) is the record: for each part, what
+  the last live deploy sent, when, and whether as Draft or Published. Every
+  live deploy writes it, from the page or the command line; a dry run does
+  not. It is tied to the course in `.env`, so a record from another course
+  shell counts for nothing. Deleting it loses nothing in Canvas: the page
+  goes back to **No record yet**.
+- `canvas/.gui.json` (gitignored) exists while the page is running and holds
+  its address and launch key. It is deleted on closing.
+- The page is served to this computer only (`127.0.0.1`), on a port chosen at
+  start-up, and answers only to the address it opened, which carries a key
+  made for that launch. The saved Canvas session stays in the program: the
+  page is told the name you are signed in as, nothing else.
+- The page's fonts come from Google Fonts, as the course site's do; without a
+  connection it falls back to the system's.
+
+`gui.py --no-browser` prints the address instead of opening it; `--port N`
+fixes the port.
 
 ## Signing in
 
@@ -90,8 +214,11 @@ the path of its program file.
 
 | Flag | Effect |
 | --- | --- |
-| `--all` | Every stem in `weeks` + `extra`, the break modules, the Syllabus page, and (with Week One) the Welcome page and Activity Verification. |
-| `--week NAME` | One week: a full stem (`exercises/one_selfie`) or its last part (`one_selfie`). |
+| `--all` | Every stem in `weeks` + `extra`, the break modules, the Syllabus page, the course image, and (with Week One) the Welcome page and Activity Verification. |
+| `--week NAME` | One week: a full stem (`exercises/one_selfie`) or its last part (`one_selfie`). Repeat it for several weeks. |
+| `--syllabus` | The Syllabus page. |
+| `--breaks` | The break modules. |
+| `--course-image` | The course image. |
 | `--dry-run` | No Canvas calls and no sign-in. Writes `preview/*.html` (`one_selfie.html`, `one_selfie-readings.html`, `one_selfie-discussion.html`, `reflection-assignment.html`, `welcome.html`, `syllabus.html`) and prints a one-line summary per module. Missing media is reported; uploaded-file ids show as `FILE-<name>`. |
 | `--publish` | Create/update everything as **published** (default: unpublished). |
 | `--force` | Also redeploy modules (and Activity Verification, and break modules) that have already opened. Without it, live content is frozen (below). |
@@ -99,6 +226,10 @@ the path of its program file.
 | `--sign-in` | Sign in through a new browser window even if the saved session is still good. Alone: sign in, name the course, deploy nothing. |
 | `--sign-out` | Sign out of Canvas (everywhere) and delete `.session.json`. |
 | `--no-save-session` | Don't read or write `.session.json`: sign in for this run only. |
+
+`--week`, `--syllabus`, `--breaks` and `--course-image` combine, which is how
+the Update Canvas page sends "these four parts" in one run:
+`deploy.py --week two_comic --week six_game --syllabus --publish`.
 
 ## What gets deployed
 
@@ -124,11 +255,13 @@ reflection) go in the **Course Requirements** assignment group, with Activity
 Verification; every other week goes in **Making Exercises**.
 
 A **break** module (e.g. Week Ten: Spring Break) has an unlock date and a
-single text header, and sits after the stem named in `after`.
+single text header, and sits after the stem named in `after`. Changing its
+`text` rewords that header in place.
 
 Module positions follow course order (`weeks` + `extra`, breaks inserted), so
 deployed modules take positions 1..N; put any hand-made modules after them.
-`--all` also writes a **Syllabus** page (not in a module) from `index.md`.
+`--all` (or `--syllabus`) also writes a **Syllabus** page (not in a module)
+from `index.md`.
 
 Due dates are 23:59 America/New_York; unlocks 00:00. Discussions lock one
 week after the due date unless `close:` or `hard_close:` says otherwise.
@@ -202,7 +335,7 @@ listed at once).
 | `interviews` | `key: {guest, video, captions}`; paths relative to `canvas/`, `null` if none. |
 | `pdfs` | `stem: [path, …]`; a path, or `{file, title}` for custom link text (default: file name without extension). |
 | `expect_course_code` | Optional: abort unless the Canvas course code contains this string. |
-| `course_image` | Dashboard card image, relative to `canvas/`. With `--all` it is uploaded to **Files → Course Image** (only when its SHA-256 changes) and set as the course image. |
+| `course_image` | Dashboard card image, relative to `canvas/`. With `--all` or `--course-image` it is uploaded to **Files → Course Image** (only when its SHA-256 changes) and set as the course image. |
 
 The course image (`course_image.png`, 1048×584, four times Canvas's 262×146
 card) is the site header's quilt panel without its label, rendered from
@@ -278,7 +411,8 @@ A module is live from 00:00 ET on its `week_start`; live modules are skipped
 with a `[frozen]` line (`--week` on a live week exits non-zero). Activity
 Verification freezes at its `open` date and break modules at their
 `week_start`. The Syllabus page is always updated by `--all`. Use `--force`
-(ideally with `--week`) for a deliberate fix to something live.
+(ideally with `--week`) for a deliberate fix to something live. On the Update
+Canvas page these are the weeks marked **Open to students**.
 
 ## The state file
 
@@ -286,13 +420,17 @@ Verification freezes at its `open` date and break modules at their
 (`module_id`, `readings_url`, `page_url`, `discussion_id`, `assignment_id`,
 `rubric_association_id`), plus `welcome_url`, `syllabus_url`,
 `activity_verification_id`, `breaks`, `rubric` (`id`, criteria hash),
-`files` and `captions`. It is written at the end of every live run, even one
-that fails part-way. Without it, every upsert falls back to matching by exact
+`files` and `captions`. It is written after every module of a live run, so a
+run that fails or is stopped part-way keeps what it did. Without it, every upsert falls back to matching by exact
 title, so deleting it is safe but re-uploads all media (the file hashes are
 lost) — back it up rather than delete it.
 
 `canvas/.session.json` (also gitignored) is separate: it holds only the
 saved sign-in, and deleting it just means signing in again.
+
+`canvas/.deployed.json` (also gitignored) is the record the Update Canvas
+page compares against: what each live deploy sent, per week. See
+[What it keeps](#what-it-keeps-and-who-can-reach-it).
 
 The rubric is created once (with the first exercise that asks for it) and
 then associated with each exercise's assignment for grading. Editing the
@@ -318,6 +456,10 @@ its own fake Canvas.
 - `test_browser_login.py` signs in to it through the real Chrome or Edge on
   this computer, headless and in a throwaway profile. Those tests are skipped
   if no browser is found; leave them out with `-m "not real_browser"`.
+- `test_changes.py` covers the record and the comparison; `test_gui.py` asks
+  the page's server what the page asks it, over HTTP, and runs updates
+  through it against the fake Canvas. The page's own script (`gui.html`) is
+  not run by the suite.
 - The rest use `responses` and fake clients.
 
 ## Troubleshooting
@@ -339,4 +481,9 @@ its own fake Canvas.
 - **422 "Invalid Authenticity Token"** — the saved session has gone stale in
   a way Canvas didn't report as signed out: `--sign-in` for a fresh one.
 - **Failed part-way** — rerun; every write is an idempotent upsert.
+- **The page says "Update Canvas has stopped"** — the console window was
+  closed. Start `update-canvas.bat` again; a new page opens.
+- **The page shows a week as Changed that you didn't touch** — open **See
+  changes**: something it draws on moved (its readings in `index.md`, the
+  rubric or its PDFs in `course.yml`, a media file).
 - **`zoneinfo` errors on Windows** — reinstall requirements (`tzdata`).

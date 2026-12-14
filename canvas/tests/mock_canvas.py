@@ -53,7 +53,8 @@ class World:
         self.user_agents = set()
         # course content
         self.course = {"id": COURSE, "name": "Critical Making",
-                       "course_code": "ENG6819-0W60", "image_id": None}
+                       "course_code": "ENG6819-0W60", "image_id": None,
+                       "workflow_state": "unpublished"}
         self.modules, self.pages, self.groups = {}, {}, {}
         self.discussions, self.assignments, self.files = {}, {}, {}
         self.uploads, self.tracks = {}, {}

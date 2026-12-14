@@ -7,21 +7,7 @@ import json
 
 import pytest
 
-import browser_login
 import deploy
-
-
-@pytest.fixture
-def signer(live, monkeypatch):
-    """Stands in for the browser window: each call is one sign-in."""
-    calls = []
-
-    def sign_in(base, say=print):
-        calls.append(base)
-        return live.browser_cookies(), {"id": 1, "name": "Test Professor"}
-
-    monkeypatch.setattr(browser_login, "sign_in", sign_in)
-    return calls
 
 
 def _state(course):

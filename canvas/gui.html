@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Update Canvas</title>
+<script nonce="__NONCE__">
+  // Saved choice, else the system setting (as on the course site).
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem('update-canvas-theme'); } catch (e) {}
+    var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.setAttribute('data-theme', saved || (dark ? 'dark' : 'light'));
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..800&family=Figtree:ital,wght@0,400..800;1,400..800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* The course site's quilt (assets/css/style.scss), cut down to a workbench:
+   sunflower batik, violet binding, raspberry thread, muslin, the cutting mat. */
+:root {
+  --sun: #f4c430; --sun-deep: #d9a300; --violet: #4b2e83; --raspberry: #c2185b;
+  --lilac: #cbb2f0; --mat: #2f5b73; --marigold: #e9782b; --cream: #fff8e7;
+  --ink-on-light: #2a1d47;
+  --font-display: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  --font-body: 'Figtree', 'Segoe UI', Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, 'Courier New', monospace;
+}
+:root, :root[data-theme="light"] {
+  --bg: #f7f1e3; --bg-weave: rgba(122, 96, 52, 0.045);
+  --surface: #fffaf0; --surface-2: #efe5cf; --surface-3: #e6dabd;
+  --text: #2a1d47; --text-soft: #5b4d75; --heading: #4b2e83;
+  --link: #a3124c; --thread: #c2185b; --stitch: rgba(42, 29, 71, 0.4);
+  --line: rgba(42, 29, 71, 0.14);
+  --shadow: 0 2px 0 rgba(42, 29, 71, 0.08), 0 10px 24px -12px rgba(42, 29, 71, 0.35);
+  --primary: #4b2e83; --on-primary: #fff8e7; --primary-hover: #3a2269;
+  --ok-bg: #d9e8ee; --ok-ink: #1f4558; --ok: #2f5b73;
+  --chg-bg: #fde0c8; --chg-ink: #7d3704; --chg: #e9782b;
+  --new-bg: #f9d5e3; --new-ink: #8a0f3f; --new: #c2185b;
+  --unk-bg: #e6dbf8; --unk-ink: #43297a; --unk: #8f6fd0;
+  --err-bg: #fbd9d4; --err-ink: #8f1a10; --err: #c0392b;
+  --add-bg: #d7efd9; --add-ink: #14532d; --del-bg: #fbdcdc; --del-ink: #8f1a10;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #1a1430; --bg-weave: rgba(255, 255, 255, 0.025);
+  --surface: #241c40; --surface-2: #2f2552; --surface-3: #3a2f63;
+  --text: #f4ecd8; --text-soft: #c9bde0; --heading: #f6cd3f;
+  --link: #ffb3cf; --thread: #ff7aa8; --stitch: rgba(244, 236, 216, 0.38);
+  --line: rgba(244, 236, 216, 0.14);
+  --shadow: 0 2px 0 rgba(0, 0, 0, 0.3), 0 12px 28px -12px rgba(0, 0, 0, 0.7);
+  --primary: #f4c430; --on-primary: #2a1d47; --primary-hover: #ffd95c;
+  --ok-bg: #1f3d4d; --ok-ink: #bfe1f0; --ok: #6fb0cc;
+  --chg-bg: #55300f; --chg-ink: #ffd2ad; --chg: #f08a45;
+  --new-bg: #561634; --new-ink: #ffc2d8; --new: #ff7aa8;
+  --unk-bg: #3b2b68; --unk-ink: #ddd0fb; --unk: #b79df0;
+  --err-bg: #58201a; --err-ink: #ffc9c2; --err: #ff8577;
+  --add-bg: #173f25; --add-ink: #bff0c8; --del-bg: #54201f; --del-ink: #ffc9c9;
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; color: var(--text); background-color: var(--bg);
+  background-image:
+    repeating-linear-gradient(0deg, var(--bg-weave) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, var(--bg-weave) 0 1px, transparent 1px 5px);
+  font-family: var(--font-body); font-size: 1rem; line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 3px dashed var(--thread); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 { font-family: var(--font-display); color: var(--heading); line-height: 1.15; margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: var(--link); text-underline-offset: 3px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
+
+/* ----- header: the sunflower panel with violet binding ----- */
+.top {
+  position: relative; background-color: var(--sun); color: var(--ink-on-light);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='70' viewBox='0 0 140 70'%3E%3Cpath d='M0 18 C 20 2, 50 34, 70 18 S 120 2, 140 18 M0 53 C 20 37, 50 69, 70 53 S 120 37, 140 53' fill='none' stroke='%23a86d00' stroke-width='2' stroke-dasharray='6 4' stroke-linecap='round' opacity='.45'/%3E%3C/svg%3E");
+  border-top: 8px solid var(--violet); border-bottom: 8px solid var(--violet);
+}
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 5px; border-bottom: 2px dashed rgba(75, 46, 131, 0.55); }
+.top-in { max-width: 1040px; margin: 0 auto; padding: 18px 20px 22px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.block-mark { flex: none; width: 54px; height: 54px; border-radius: 8px; box-shadow: 0 3px 0 rgba(42, 29, 71, 0.25); transform: rotate(-4deg); }
+.top-title { flex: 1 1 260px; min-width: 0; }
+.top-title h1 { color: var(--violet); font-size: clamp(1.5rem, 3.4vw, 2rem); font-weight: 800; letter-spacing: -0.01em; }
+.top-title p { margin: 2px 0 0; font-weight: 600; color: #3d2a66; overflow-wrap: anywhere; }
+.top-side { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.conn {
+  display: flex; gap: 10px; align-items: center; padding: 7px 8px 7px 14px; border-radius: 999px;
+  background: rgba(255, 248, 231, 0.88); color: var(--ink-on-light); font-size: 0.9rem;
+  outline: 1.5px dashed rgba(75, 46, 131, 0.5); outline-offset: -4px;
+}
+.conn .dot { width: 10px; height: 10px; border-radius: 50%; background: #9a8fb0; flex: none; }
+.conn.in .dot { background: #2e8b57; box-shadow: 0 0 0 3px rgba(46, 139, 87, 0.22); }
+.conn b { font-weight: 700; }
+.conn button { border: 0; background: var(--violet); color: var(--cream); border-radius: 999px; padding: 4px 12px; font-weight: 600; font-size: 0.85rem; }
+.conn button:hover { background: #3a2269; }
+.icon-btn { width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--violet); color: var(--cream); }
+.icon-btn:hover { background: #3a2269; }
+:root[data-theme="dark"] .icon-sun, :root[data-theme="light"] .icon-moon { display: none; }
+
+main { max-width: 1040px; margin: 0 auto; padding: 26px 20px 40px; }
+
+/* ----- buttons ----- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px;
+  padding: 9px 20px; border-radius: 999px; border: 2px solid var(--primary);
+  background: transparent; color: var(--heading); font-weight: 700; text-decoration: none; line-height: 1.2;
+}
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--primary); color: var(--on-primary); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.18); font-size: 1.06rem; padding: 11px 26px; }
+.btn.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn.small { min-height: 36px; padding: 5px 14px; font-size: 0.92rem; border-width: 1.5px; }
+.btn.quiet { border-color: transparent; color: var(--link); text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 4px; padding-left: 8px; padding-right: 8px; }
+.btn.quiet:hover { background: transparent; text-decoration-style: solid; }
+.btn.danger { border-color: var(--err); color: var(--err-ink); }
+.btn.danger.solid { background: var(--err); color: #fff; }
+.btn[disabled] { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+
+/* ----- the verdict: one quilt block ----- */
+.block {
+  --fabric: var(--ok); position: relative; background: var(--surface); border: 7px solid var(--fabric);
+  border-radius: 12px; box-shadow: var(--shadow); outline: 2px dashed var(--stitch); outline-offset: -15px;
+  padding: 30px 34px 26px;
+}
+.block::after { content: ""; position: absolute; top: 0; right: 0; width: 52px; height: 52px; background: linear-gradient(225deg, var(--fabric) 0 50%, transparent 50%); pointer-events: none; }
+.block.is-changed { --fabric: var(--chg); }
+.block.is-first { --fabric: var(--unk); }
+.block.is-setup, .block.is-failed { --fabric: var(--err); }
+.block.is-run { --fabric: var(--sun); }
+.eyebrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--text-soft); font-size: 0.9rem; margin-bottom: 8px; }
+.eyebrow .btn { margin-left: auto; margin-right: 34px; }
+.verdict h2 { font-size: clamp(1.7rem, 4.4vw, 2.55rem); font-weight: 800; letter-spacing: -0.015em; text-wrap: balance; }
+.verdict .lede { margin: 10px 0 0; font-size: 1.1rem; color: var(--text); max-width: 62ch; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; }
+.chip-btn { border: 1.5px dashed var(--stitch); background: var(--surface-2); border-radius: 4px 14px 14px 4px; padding: 4px 12px 4px 10px; font-weight: 600; font-size: 0.95rem; }
+.chip-btn:hover { background: var(--surface-3); }
+.actions { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: center; margin-top: 22px; }
+.suggest { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; background: var(--sun); color: var(--ink-on-light); padding: 2px 8px; border-radius: 999px; }
+.aside-note { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; background: var(--surface-2); font-size: 0.95rem; }
+.aside-note.warn { background: var(--chg-bg); color: var(--chg-ink); }
+.aside-note.bad { background: var(--err-bg); color: var(--err-ink); }
+.aside-note ul { margin: 6px 0 0; padding-left: 1.2em; }
+.aside-note .btn { margin: 2px 0 2px 8px; }
+.foot-row { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; justify-content: space-between; margin-top: 22px; padding-top: 16px; border-top: 2px dashed var(--line); }
+details.help { flex: 1 1 320px; font-size: 0.95rem; color: var(--text-soft); }
+details.help summary { cursor: pointer; font-weight: 700; color: var(--heading); width: fit-content; }
+details.help p { margin: 8px 0 0; max-width: 60ch; }
+
+/* draft / published */
+.mode { flex: 0 1 auto; }
+.mode .label { font-size: 0.8rem; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-soft); margin-bottom: 6px; }
+.seg { display: inline-flex; border: 2px solid var(--primary); border-radius: 999px; overflow: hidden; background: var(--surface); }
+.seg label { position: relative; padding: 7px 16px; font-weight: 700; cursor: pointer; min-height: 40px; display: flex; align-items: center; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg label:has(input:checked) { background: var(--primary); color: var(--on-primary); }
+.seg label:has(input:focus-visible) { outline: 3px dashed var(--thread); outline-offset: -5px; }
+.mode .hint { margin: 6px 0 0; font-size: 0.86rem; color: var(--text-soft); max-width: 36ch; }
+.mode .hint.warn { color: var(--err-ink); font-weight: 600; }
+
+/* ----- a run ----- */
+#run { margin-bottom: 22px; }
+.run-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.run-head h2 { font-size: clamp(1.35rem, 3.2vw, 1.8rem); flex: 1 1 auto; margin-right: 30px; }
+.spinner { width: 26px; height: 26px; border-radius: 50%; border: 4px solid var(--surface-3); border-top-color: var(--raspberry); animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bar { height: 14px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin: 16px 0 6px; outline: 1.5px dashed var(--stitch); outline-offset: 2px; }
+.bar > i { display: block; height: 100%; width: 0; background: repeating-linear-gradient(135deg, var(--raspberry) 0 10px, #d64a82 10px 20px); transition: width 0.4s ease; }
+.bar-note { font-size: 0.9rem; color: var(--text-soft); }
+.signin-call { display: flex; gap: 14px; align-items: flex-start; margin: 16px 0 0; padding: 14px 16px; border-radius: 10px; background: var(--sun); color: var(--ink-on-light); outline: 2px dashed rgba(75, 46, 131, 0.55); outline-offset: -6px; }
+.signin-call strong { display: block; font-family: var(--font-display); font-size: 1.2rem; }
+.steps { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 4px; }
+.steps li { display: flex; gap: 8px; align-items: baseline; font-size: 0.97rem; }
+.steps li::before { content: "•"; color: var(--text-soft); width: 1.1em; text-align: center; flex: none; }
+.steps li.ok::before { content: "✓"; color: var(--ok); font-weight: 800; }
+.steps li.warn::before { content: "!"; color: var(--chg); font-weight: 800; }
+.steps li.error { color: var(--err-ink); font-weight: 600; }
+.steps li.error::before { content: "×"; color: var(--err); font-weight: 800; }
+details.log { margin-top: 14px; }
+details.log summary { cursor: pointer; font-weight: 700; color: var(--heading); width: fit-content; }
+pre.loglines { margin: 8px 0 0; padding: 12px 14px; max-height: 320px; overflow: auto; background: var(--surface-2); border-radius: 8px; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.loglines .ok { color: var(--ok-ink); } pre.loglines .warn { color: var(--chg-ink); }
+pre.loglines .error { color: var(--err-ink); font-weight: 600; } pre.loglines .signin { color: var(--unk-ink); }
+
+/* ----- the list ----- */
+.section-head { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 38px 0 14px; }
+.section-head h2 { font-size: 1.5rem; padding-bottom: 10px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10' viewBox='0 0 40 10'%3E%3Cpath d='M0 5 Q 10 0 20 5 T 40 5' fill='none' stroke='%23c2185b' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E") left bottom / 40px 10px repeat-x; }
+.section-head p { margin: 0 0 10px; color: var(--text-soft); font-size: 0.95rem; }
+.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.row {
+  --fabric: var(--ok); display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 4px 16px; align-items: center;
+  background: var(--surface); border-radius: 10px; padding: 14px 18px 14px 16px; border-left: 8px solid var(--fabric);
+  box-shadow: 0 1px 0 var(--line), 0 6px 16px -14px rgba(42, 29, 71, 0.5);
+}
+.row.s-changed { --fabric: var(--chg); } .row.s-new { --fabric: var(--new); }
+.row.s-untracked { --fabric: var(--unk); } .row.s-error { --fabric: var(--err); }
+.row.s-same { padding-top: 10px; padding-bottom: 10px; }
+.patch { width: 30px; height: 30px; border-radius: 5px; background: linear-gradient(135deg, var(--fabric) 0 50%, var(--surface-2) 50%); outline: 1.5px dashed var(--stitch); outline-offset: -4px; }
+.row-main { min-width: 0; }
+.row-title { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.row-title h3 { font-size: 1.14rem; font-weight: 700; color: var(--text); }
+.row-title h3 button { all: unset; cursor: pointer; font: inherit; color: inherit; }
+.row-title h3 button:hover { text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 4px; }
+.row-title h3 button:focus-visible { outline: 3px dashed var(--thread); outline-offset: 3px; border-radius: 4px; }
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; }
+.pill.same { background: var(--ok-bg); color: var(--ok-ink); } .pill.changed { background: var(--chg-bg); color: var(--chg-ink); }
+.pill.new { background: var(--new-bg); color: var(--new-ink); } .pill.untracked { background: var(--unk-bg); color: var(--unk-ink); }
+.pill.error { background: var(--err-bg); color: var(--err-ink); }
+.pill.live { background: var(--violet); color: var(--cream); }
+:root[data-theme="dark"] .pill.live { background: var(--lilac); color: var(--ink-on-light); }
+.row-meta { color: var(--text-soft); font-size: 0.92rem; margin-top: 1px; overflow-wrap: anywhere; }
+.row-what { margin-top: 5px; font-size: 0.96rem; overflow-wrap: anywhere; }
+.row-what b { font-weight: 700; }
+.row-what .from { color: var(--text-soft); }
+.row-warn { margin-top: 4px; font-size: 0.9rem; color: var(--chg-ink); }
+.row-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 720px) {
+  .block { padding: 26px 22px 22px; }
+  .row { grid-template-columns: 30px minmax(0, 1fr); }
+  .row-acts { grid-column: 2; justify-content: flex-start; margin-top: 6px; }
+  .eyebrow .btn { margin-left: 0; }
+}
+
+footer.bottom { max-width: 1040px; margin: 0 auto; padding: 0 20px 48px; color: var(--text-soft); font-size: 0.9rem; display: flex; gap: 14px 24px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+footer.bottom p { margin: 0; max-width: 64ch; }
+
+/* ----- dialogs ----- */
+dialog { border: 0; padding: 0; background: var(--surface); color: var(--text); border-radius: 14px; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.6); width: min(760px, calc(100vw - 28px)); max-height: calc(100vh - 40px); }
+dialog.narrow { width: min(560px, calc(100vw - 28px)); }
+dialog::backdrop { background: rgba(26, 20, 48, 0.55); }
+.dlg { display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.dlg-head { padding: 22px 26px 14px; border-bottom: 2px dashed var(--line); display: flex; gap: 12px; align-items: flex-start; }
+.dlg-head > div { flex: 1 1 auto; min-width: 0; }
+.dlg-head h2 { font-size: 1.5rem; }
+.dlg-head p { margin: 4px 0 0; color: var(--text-soft); font-size: 0.95rem; }
+.dlg-x { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--surface-2); font-size: 1.3rem; line-height: 1; }
+.dlg-x:hover { background: var(--surface-3); }
+.dlg-body { padding: 18px 26px; overflow: auto; }
+.dlg-foot { padding: 14px 26px 20px; border-top: 2px dashed var(--line); display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.dlg-body > p { margin: 0 0 12px; }
+.sendlist { margin: 0 0 14px; padding-left: 1.2em; }
+.sendlist li { margin: 2px 0; }
+fieldset { border: 0; margin: 0 0 14px; padding: 0; }
+legend { font-weight: 800; padding: 0; margin-bottom: 6px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 2px solid var(--line); border-radius: 10px; margin-top: 8px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--primary); background: var(--surface-2); }
+.choice input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--violet); flex: none; }
+.choice b { display: block; } .choice span { color: var(--text-soft); font-size: 0.93rem; }
+.dlg-error { color: var(--err-ink); font-weight: 600; margin: 8px 0 0; }
+
+.part { border: 1.5px solid var(--line); border-radius: 10px; margin: 0 0 12px; overflow: hidden; }
+.part-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 10px 14px; background: var(--surface-2); }
+.part-head h3 { font-family: var(--font-body); font-size: 1rem; font-weight: 800; color: var(--text); }
+.part-head .from { color: var(--text-soft); font-size: 0.86rem; margin-left: auto; overflow-wrap: anywhere; }
+.part-head .btn { min-height: 30px; padding: 0 4px; }
+.part-body { padding: 10px 14px 12px; }
+.part-body:empty { display: none; }
+.part.is-same .part-head { background: transparent; }
+table.fields { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
+table.fields th { text-align: left; font-weight: 700; padding: 4px 12px 4px 0; vertical-align: top; white-space: nowrap; }
+table.fields td { padding: 4px 0; overflow-wrap: anywhere; }
+table.fields .was { color: var(--del-ink); text-decoration: line-through; }
+table.fields .arrow { color: var(--text-soft); padding: 0 8px; }
+.diff { font-size: 0.93rem; line-height: 1.5; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); margin-top: 6px; }
+.dl { display: grid; grid-template-columns: 1.6em minmax(0, 1fr); padding: 3px 10px 3px 4px; overflow-wrap: anywhere; }
+.dl .sign { text-align: center; font-family: var(--font-mono); font-weight: 700; color: var(--text-soft); user-select: none; }
+.dl.same { color: var(--text-soft); }
+.dl.add { background: var(--add-bg); color: var(--add-ink); } .dl.del { background: var(--del-bg); color: var(--del-ink); }
+.dl.gap { color: var(--text-soft); background: var(--surface-2); font-size: 0.8rem; padding-top: 0; padding-bottom: 0; }
+.dl ins { background: var(--add-bg); color: var(--add-ink); text-decoration: none; border-radius: 3px; padding: 0 2px; font-weight: 600; }
+.dl del { background: var(--del-bg); color: var(--del-ink); border-radius: 3px; padding: 0 2px; }
+.filelist { margin: 0; padding-left: 1.2em; font-size: 0.95rem; }
+iframe.preview { display: block; width: 100%; height: 420px; border: 1.5px dashed var(--stitch); border-radius: 8px; background: #fff; margin-top: 8px; }
+.notes { margin: 0 0 14px; padding: 10px 14px 10px 30px; border-radius: 8px; background: var(--chg-bg); color: var(--chg-ink); font-size: 0.95rem; }
+.loading { color: var(--text-soft); padding: 20px 0; }
+
+.veil { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 30px; text-align: center; z-index: 50; }
+.veil h2 { font-size: 2rem; } .veil p { color: var(--text-soft); max-width: 44ch; margin: 10px auto 0; }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .bar > i { transition: none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <svg class="block-mark" viewBox="0 0 54 54" aria-hidden="true">
+      <rect width="54" height="54" fill="#fff8e7"/>
+      <path d="M0 0h27v27z" fill="#4b2e83"/><path d="M54 0v27H27z" fill="#c2185b"/>
+      <path d="M0 54V27h27z" fill="#e9782b"/><path d="M54 54H27V27z" fill="#2f5b73"/>
+      <rect x="3" y="3" width="48" height="48" fill="none" stroke="#2a1d47" stroke-width="1.5" stroke-dasharray="4 3" opacity=".55"/>
+    </svg>
+    <div class="top-title">
+      <h1>Update Canvas</h1>
+      <p id="course-title">&nbsp;</p>
+    </div>
+    <div class="top-side">
+      <div class="conn" id="conn" hidden></div>
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch between daylight and lamplight colors">
+        <svg class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+        <svg class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="content">
+  <p class="vh" role="status" aria-live="polite" id="say"></p>
+  <section class="block is-run" id="run" aria-labelledby="run-h" hidden></section>
+  <section class="block verdict" id="verdict" aria-labelledby="verdict-h">
+    <div class="eyebrow"><span>Reading your course files…</span></div>
+    <h2 id="verdict-h">One moment</h2>
+  </section>
+
+  <div id="lists"></div>
+</main>
+
+<footer class="bottom">
+  <p>This page runs on this computer only. It reads the course files in this folder and keeps a record of what it has sent in <code>canvas/.deployed.json</code>. Changes made by hand in Canvas are not seen here.</p>
+  <button class="btn small" id="quit" type="button">Close Update Canvas</button>
+</footer>
+
+<dialog id="detail" aria-labelledby="detail-h"></dialog>
+<dialog id="confirm" class="narrow" aria-labelledby="confirm-h"></dialog>
+
+<script nonce="__NONCE__">
+'use strict';
+/* The launch secret arrives in the address; keep it for this tab and take
+   it out of the address bar. */
+const KEY = (() => {
+  const url = new URL(location.href);
+  let k = url.searchParams.get('k');
+  try {
+    if (k) {
+      sessionStorage.setItem('update-canvas-k', k);
+      url.searchParams.delete('k');
+      history.replaceState(null, '', url.pathname + url.search);
+    } else {
+      k = sessionStorage.getItem('update-canvas-k');
+    }
+  } catch (e) { /* private mode: the address keeps it */ }
+  return k || '';
+})();
+
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const say = (text) => { $('say').textContent = ''; setTimeout(() => { $('say').textContent = text; }, 50); };
+
+let gone = false;
+async function api(path, body) {
+  const opt = { headers: { 'X-Session': KEY } };
+  if (body !== undefined) {
+    opt.method = 'POST';
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(body);
+  }
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (e) { veil('Update Canvas has stopped', 'The program behind this page is no longer running. Start it again (update-canvas.bat, or python gui.py) and a new page will open.'); throw e; }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 403) veil('This page is out of date', data.error || 'Start Update Canvas again.');
+    const err = new Error(data.error || `The request failed (${r.status}).`);
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+function veil(title, text) {
+  if (gone) return;
+  gone = true;
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  document.body.append(h('div', { class: 'veil', role: 'alert' }, h('div', null, h('h2', null, title), h('p', null, text))));
+}
+
+/* ---------- state ---------- */
+let S = null;            // the last /api/status
+let mode = null;         // Draft (false) / Published (true) picked on this page; null: as last time
+let job = null;          // the run on show
+let jobLines = [];
+let polling = false;
+let lastScan = 0;
+let lastRequest = null;  // to offer "Try again"
+let dismissed = null;    // the id of a finished run the person has put away
+let adviceAtEnd = null;  // what needed sending when the run on show finished
+
+const unit = (id) => S.units.find((u) => u.id === id);
+const pub = () => (mode !== null ? mode : (typeof S?.publish === 'boolean' ? S.publish : null));
+const running = () => job && job.state === 'running';
+
+function day(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function sentWhen(iso) {
+  const t = new Date(iso);
+  if (isNaN(t)) return '';
+  const now = new Date();
+  const time = t.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `yesterday at ${time}`;
+  return t.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: t.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function listNames(ids, max = 3) {
+  const names = ids.map((id) => unit(id).title);
+  if (names.length <= max) {
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+  return `${names.slice(0, max - 1).join(', ')} and ${names.length - max + 1} more`;
+}
+const STATUS = { same: 'Up to date', changed: 'Changed', new: 'Not in Canvas yet', untracked: 'No record yet', error: "Can't be read" };
+const kindWord = (u) => ({ week: 'this week', break: 'this module', syllabus: 'the Syllabus page', image: 'the image' })[u.kind];
+
+/* ---------- loading ---------- */
+async function refresh(quiet) {
+  const q = mode === null ? '' : `?publish=${mode ? 1 : 0}`;
+  let data;
+  try { data = await api('/api/status' + q); }
+  catch (e) { return; }
+  S = data;
+  lastScan = Date.now();
+  if (S.job && S.job.id !== dismissed && (!job || job.id !== S.job.id)) { job = S.job; jobLines = []; if (!polling) pollJob(); }
+  const needs = JSON.stringify(S.advice ? [S.advice.ids, S.advice.held] : null);
+  if (job && job.state === 'done' && adviceAtEnd !== null && needs !== adviceAtEnd) dismiss();   // the files have moved on
+  render();
+  if (!quiet) say($('verdict-h').textContent);
+}
+
+function render() {
+  $('course-title').textContent = S.course.title || '';
+  document.title = S.course.title ? `Update Canvas: ${S.course.title}` : 'Update Canvas';
+  renderConn();
+  renderVerdict();
+  renderLists();
+  renderRun();
+}
+
+function renderConn() {
+  const c = $('conn');
+  c.replaceChildren();
+  if (!S.course.canvas) { c.hidden = true; return; }
+  c.hidden = false;
+  c.className = 'conn' + (S.session ? ' in' : '');
+  c.append(h('span', { class: 'dot', 'aria-hidden': 'true' }));
+  if (S.session) {
+    c.append(h('span', null, h('b', null, S.course.canvas), ' · signed in as ', h('b', null, S.session)),
+      h('button', { type: 'button', disabled: running(), onclick: signOut }, 'Sign out'));
+  } else {
+    c.append(h('span', null, h('b', null, S.course.canvas), ' · not signed in'),
+      h('button', { type: 'button', disabled: running(), onclick: signIn }, 'Sign in'));
+  }
+}
+
+/* ---------- the verdict ---------- */
+function renderVerdict() {
+  const box = $('verdict');
+  const a = S.advice;
+  const busy = running();
+  const kids = [];
+  const eyebrow = h('div', { class: 'eyebrow' },
+    h('span', null, S.setup ? 'Not set up yet' : `Checked your files ${sentWhen(new Date(lastScan).toISOString())}`),
+    h('button', { class: 'btn small', type: 'button', onclick: () => refresh() }, 'Check again'));
+  kids.push(eyebrow);
+
+  if (S.setup && !S.units.length) {
+    box.className = 'block verdict is-setup';
+    kids.push(h('h2', { id: 'verdict-h' }, 'The course files could not be read.'),
+      h('p', { class: 'lede' }, S.setup));
+    box.replaceChildren(...kids);
+    return;
+  }
+
+  const ready = a.ids, held = a.held;
+  const total = S.units.length;
+  let cls = 'is-changed', title, lede, primary = null, secondary = null;
+  const all = () => askRun({ all: true });
+  if (a.kind === 'none') {
+    cls = held.length ? 'is-changed' : '';
+    title = held.length ? 'Nothing to send, but changes are waiting.' : 'Canvas is up to date.';
+    lede = held.length
+      ? 'Everything that is not yet open to students matches Canvas. The changes below are in weeks students can already see, so they are held until you say.'
+      : `All ${total} parts of the course match what was last sent: every week, the Syllabus page and the course image.`;
+    secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Update the entire course anyway');
+  } else if (a.kind === 'first') {
+    cls = 'is-first';
+    const never = S.units.every((u) => u.status === 'new' || u.status === 'error');
+    title = never ? 'Nothing has gone to Canvas yet.' : 'There is no record yet of what Canvas has.';
+    lede = never
+      ? 'Send the entire course to build it in Canvas. After that, this page shows which weeks have changed each time you edit a file.'
+      : 'This page compares your files with a record of what it last sent, and it has not sent anything yet. Update the entire course once to start that record, or, if Canvas already matches your files, just start keeping track from here.';
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: all }, never ? 'Send the entire course' : 'Update the entire course');
+    if (!never) secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: askAssume }, 'Canvas already matches my files');
+  } else if (a.kind === 'one') {
+    const u = unit(ready[0]);
+    title = `Only ${u.title} has changed.`;
+    lede = u.status === 'changed'
+      ? `What differs from Canvas: ${u.changed.map((c) => c.label).join(', ')}. Everything else matches, so there is no need to send the whole course.`
+      : `${u.title} ${u.status === 'new' ? 'has not gone to Canvas yet' : 'has no record yet'}. Everything else matches.`;
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: () => askRun({ ids: ready }) }, `Update ${u.title}`);
+    secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Update the entire course');
+  } else if (a.kind === 'some') {
+    title = `${ready.length} parts of the course have changed.`;
+    lede = `The other ${total - ready.length - held.length} match Canvas, so sending just these is enough.`;
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: () => askRun({ ids: ready }) }, `Update these ${ready.length}`);
+    secondary = h('button', { class: 'btn', type: 'button', disabled: busy, onclick: all }, 'Update the entire course');
+  } else {
+    title = 'The whole course needs updating.';
+    lede = 'Every week that is not yet open to students differs from what Canvas has, so this is a job for the entire course.';
+    primary = h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: all }, 'Update the entire course');
+  }
+  box.className = `block verdict ${cls}`;
+  kids.push(h('h2', { id: 'verdict-h' }, title), h('p', { class: 'lede' }, lede));
+  if (a.kind === 'some') {
+    kids.push(h('ul', { class: 'chips', 'aria-label': 'What has changed' },
+      ready.map((id) => h('li', null, h('button', { class: 'chip-btn', type: 'button', onclick: () => openDetail(id) }, unit(id).title)))));
+  }
+  if (S.setup) kids.push(h('div', { class: 'aside-note bad' }, h('b', null, 'Before you can update: '), S.setup));
+  if (held.length) {
+    kids.push(h('div', { class: 'aside-note warn' },
+      h('b', null, `${plural(held.length, 'week that students can already see has', 'weeks that students can already see have')} changes waiting.`),
+      ' These are never sent unless you ask, one at a time:',
+      h('ul', null, held.map((id) => h('li', null, unit(id).title,
+        h('button', { class: 'btn small', type: 'button', onclick: () => openDetail(id) }, 'See changes'))))));
+  }
+  if (a.errors.length) {
+    kids.push(h('div', { class: 'aside-note bad' }, h('b', null, 'Left out until fixed: '),
+      h('ul', null, a.errors.map((id) => h('li', null, unit(id).error)))));
+  }
+  const acts = h('div', { class: 'actions' });
+  if (primary) acts.append(primary, h('span', { class: 'suggest' }, 'Suggested'));
+  if (secondary) acts.append(secondary);
+  kids.push(acts);
+
+  kids.push(h('div', { class: 'foot-row' },
+    h('details', { class: 'help' },
+      h('summary', null, 'One week, or the entire course?'),
+      h('p', null, 'Each update sends a week’s whole module: its pages, its discussion or assignment, dates, points and files. Send one week when only that week’s files have changed; this page works that out for you from the files themselves.'),
+      h('p', null, 'The entire course re-sends every week, the break, the Syllabus page and the course image, whether or not they changed. Use it to build the course, to publish it, or to put Canvas back in step after edits made there by hand. Weeks already open to students are left alone unless you tick the box to include them.')),
+    modeControl()));
+  box.replaceChildren(...kids);
+}
+
+function modeControl() {
+  const p = pub();
+  const radio = (value, label) => h('label', null,
+    h('input', { type: 'radio', name: 'mode', value: String(value), checked: p === value,
+      onchange: () => { mode = value; refresh(true); } }), label);
+  let hint, warn = false;
+  if (p === null) hint = 'Not chosen yet. You will be asked the first time you update.';
+  else if (p) hint = 'Students see each week once its module opens.';
+  else if (S.last_publish === true || S.course.published === true) {
+    hint = 'Careful: this course has been published. Updating as Draft hides pages, discussions and assignments from students.';
+    warn = true;
+  } else hint = 'Pages, discussions and assignments stay hidden from students.';
+  return h('div', { class: 'mode' },
+    h('div', { class: 'label', id: 'mode-l' }, 'Send to Canvas as'),
+    h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'mode-l' }, radio(false, 'Draft'), radio(true, 'Published')),
+    h('p', { class: 'hint' + (warn ? ' warn' : '') }, hint));
+}
+
+/* ---------- the lists ---------- */
+function renderLists() {
+  const weeks = S.units.filter((u) => u.kind === 'week' || u.kind === 'break');
+  const rest = S.units.filter((u) => u.kind !== 'week' && u.kind !== 'break');
+  const kids = [];
+  if (weeks.length) {
+    kids.push(h('div', { class: 'section-head' }, h('h2', null, 'Week by week'),
+      h('p', null, 'Each week is one Canvas module. Select a name to see what differs.')),
+      h('ol', { class: 'rows' }, weeks.map(row)));
+  }
+  if (rest.length) {
+    kids.push(h('div', { class: 'section-head' }, h('h2', null, 'Whole course')),
+      h('ul', { class: 'rows' }, rest.map(row)));
+  }
+  $('lists').replaceChildren(...kids);
+}
+
+function row(u) {
+  const busy = running();
+  const needs = ['changed', 'new', 'untracked'].includes(u.status);
+  const meta = [];
+  if (u.subtitle && u.subtitle !== u.title) meta.push(u.subtitle);
+  if (u.kind === 'week' || u.kind === 'break') {
+    if (u.opens) meta.push(`opens ${day(u.opens)}`);
+    if (u.due) meta.push(`due ${day(u.due)}`);
+  }
+  let what = null;
+  if (u.status === 'changed') {
+    const sources = [...new Set(u.changed.map((c) => c.source).filter(Boolean))];
+    what = h('div', { class: 'row-what' }, h('b', null, u.changed.map((c) => c.label).join(' · ')),
+      sources.length ? h('span', { class: 'from' }, ' — from ', sources.map((s, i) => [i ? ', ' : '', h('code', null, s)])) : null);
+  } else if (u.status === 'error') {
+    what = h('div', { class: 'row-what' }, u.error);
+  } else if (u.status === 'untracked') {
+    what = h('div', { class: 'row-what from' }, 'It went to Canvas before this page kept a record, so there is nothing to compare with.');
+  } else if (u.status === 'same' && u.sent_at) {
+    meta.push(`${u.assumed ? 'taken as matching Canvas' : 'sent'} ${sentWhen(u.sent_at)}`);
+  }
+  const acts = h('div', { class: 'row-acts' });
+  if (u.status !== 'error') {
+    acts.append(h('button', { class: 'btn small quiet', type: 'button', onclick: () => openDetail(u.id) },
+      u.status === 'changed' ? 'See changes' : 'Look inside', h('span', { class: 'vh' }, `: ${u.title}`)));
+  }
+  if (needs && !u.live) {
+    acts.append(h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => askRun({ ids: [u.id] }) },
+      u.status === 'new' ? 'Send' : 'Update', h('span', { class: 'vh' }, ` ${u.title}`)));
+  } else if (needs && u.live) {
+    acts.append(h('button', { class: 'btn small danger', type: 'button', disabled: busy, onclick: () => askRun({ ids: [u.id] }) },
+      'Update anyway…', h('span', { class: 'vh' }, ` ${u.title}`)));
+  }
+  return h('li', { class: `row s-${u.status}`, id: `row-${u.id}` },
+    h('div', { class: 'patch', 'aria-hidden': 'true' }),
+    h('div', { class: 'row-main' },
+      h('div', { class: 'row-title' },
+        h('h3', null, u.status === 'error' ? u.title : h('button', { type: 'button', onclick: () => openDetail(u.id) }, u.title)),
+        h('span', { class: `pill ${u.status}` }, STATUS[u.status]),
+        u.live ? h('span', { class: 'pill live' }, 'Open to students') : null),
+      meta.length ? h('div', { class: 'row-meta' }, meta.join(' · ')) : null,
+      what,
+      u.warnings.length ? h('div', { class: 'row-warn' }, `${plural(u.warnings.length, 'file is', 'files are')} missing from this computer`) : null,
+      u.notes.length ? h('div', { class: 'row-warn' }, u.notes.join(' ')) : null),
+    acts);
+}
+
+/* ---------- asking, then running ---------- */
+function askRun(sel) {
+  const dlg = $('confirm');
+  const ids = sel.all ? S.units.filter((u) => u.status !== 'error').map((u) => u.id) : sel.ids;
+  const live = ids.filter((id) => unit(id).live);
+  const open = ids.filter((id) => !unit(id).live);
+  const forced = !sel.all && live.length > 0;
+  let chosen = pub();
+  let alsoLive = false;
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const go = h('button', { class: 'btn primary' + (forced ? ' danger solid' : ''), type: 'button' }, forced ? 'Update it now' : 'Update now');
+  const title = sel.all ? 'Update the entire course?' : (ids.length === 1 ? `Update ${unit(ids[0]).title}?` : `Update these ${ids.length}?`);
+  const body = h('div', { class: 'dlg-body' });
+
+  if (sel.all) {
+    body.append(h('p', null, `Every week, the break, the Syllabus page and the course image are sent again: ${plural(open.length, 'part', 'parts')} of the course.`));
+    if (live.length) {
+      body.append(h('label', { class: 'choice' },
+        h('input', { type: 'checkbox', onchange: (e) => { alsoLive = e.target.checked; paint(); } }),
+        h('div', null, h('b', null, `Also update the ${plural(live.length, 'week', 'weeks')} already open to students`),
+          h('span', null, `Left alone otherwise: ${listNames(live, 4)}. Students see changes to these straight away.`))));
+    }
+  } else {
+    body.append(h('p', null, ids.length === 1 ? 'This is sent to Canvas:' : 'These are sent to Canvas:'),
+      h('ul', { class: 'sendlist' }, ids.map((id) => {
+        const u = unit(id);
+        const detail = u.status === 'changed' ? u.changed.map((c) => c.label).join(', ')
+          : u.status === 'same' ? 'no changes: sent again as it is' : STATUS[u.status].toLowerCase();
+        return h('li', null, h('b', null, u.title), ` (${detail})`);
+      })));
+    if (forced) {
+      body.append(h('div', { class: 'aside-note bad' }, h('b', null, `${listNames(live)} ${live.length === 1 ? 'is' : 'are'} open to students. `),
+        'They will see this change straight away, and anything edited by hand in that module in Canvas is overwritten.'));
+    }
+  }
+  const warn = h('div', { class: 'aside-note bad', hidden: true },
+    h('b', null, 'This hides work from students. '), 'This course has been sent as Published. Sending as Draft unpublishes the pages, discussions and assignments in what you update.');
+  const radio = (value, label, text) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'confirm-mode', checked: chosen === value, onchange: () => { chosen = value; paint(); } }),
+    h('div', null, h('b', null, label), h('span', null, text)));
+  body.append(h('fieldset', null, h('legend', null, 'Send as'),
+    radio(false, 'Draft', 'Hidden from students. For building the course before the term.'),
+    radio(true, 'Published', 'Students see each week when its module opens. Once the course is live, always choose this.')),
+    warn,
+    h('p', { style: 'color: var(--text-soft); font-size: .93rem; margin: 12px 0 0' },
+      S.session ? 'If Canvas has ended your sign-in, a browser window opens for you to sign in again.'
+        : 'A browser window opens for you to sign in to Canvas; the update starts once you are in.'),
+    error);
+
+  function paint() {
+    go.disabled = chosen === null;
+    warn.hidden = !(chosen === false && (S.last_publish === true || S.course.published === true));
+  }
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    const req = { publish: chosen, force: sel.all ? alsoLive : forced };
+    if (sel.all) req.all = true; else req.units = ids;
+    try {
+      await startRun('/api/run', req);
+      mode = chosen;
+      dlg.close();
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+      go.disabled = false;
+    }
+  });
+  dlg.replaceChildren(h('div', { class: 'dlg' },
+    h('div', { class: 'dlg-head' }, h('div', null, h('h2', { id: 'confirm-h' }, title)),
+      h('button', { class: 'dlg-x', type: 'button', 'aria-label': 'Cancel', onclick: () => dlg.close() }, '×')),
+    body,
+    h('div', { class: 'dlg-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), go)));
+  paint();
+  if ($('detail').open) $('detail').close();
+  dlg.showModal();
+}
+
+function askAssume() {
+  const dlg = $('confirm');
+  let chosen = pub();
+  const n = S.units.filter((u) => u.status === 'untracked').length;
+  const error = h('p', { class: 'dlg-error', role: 'alert', hidden: true });
+  const go = h('button', { class: 'btn primary', type: 'button', disabled: chosen === null }, 'Start keeping track');
+  const radio = (value, label, text) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'assume-mode', checked: chosen === value, onchange: () => { chosen = value; go.disabled = false; } }),
+    h('div', null, h('b', null, label), h('span', null, text)));
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      await api('/api/assume', { publish: chosen });
+      mode = chosen;
+      dlg.close();
+      await refresh();
+    } catch (e) { error.textContent = e.message; error.hidden = false; go.disabled = false; }
+  });
+  dlg.replaceChildren(h('div', { class: 'dlg' },
+    h('div', { class: 'dlg-head' }, h('div', null, h('h2', { id: 'confirm-h' }, 'Canvas already matches your files?')),
+      h('button', { class: 'dlg-x', type: 'button', 'aria-label': 'Cancel', onclick: () => dlg.close() }, '×')),
+    h('div', { class: 'dlg-body' },
+      h('p', null, `Nothing is sent. This page takes your word that the ${plural(n, 'part', 'parts')} already in Canvas match the files as they are right now, and shows what changes from here on.`),
+      h('p', null, 'If you are not sure, update the entire course instead: that is always safe.'),
+      h('fieldset', null, h('legend', null, 'In Canvas, they are'),
+        radio(false, 'Drafts', 'Not published: students cannot see them.'),
+        radio(true, 'Published', 'Students see each week when its module opens.')),
+      error),
+    h('div', { class: 'dlg-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), go)));
+  dlg.showModal();
+}
+
+async function startRun(path, req) {
+  const data = await api(path, req);
+  lastRequest = { path, req };
+  job = data.job;
+  jobLines = [];
+  adviceAtEnd = null;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  say(job.title);
+  if (!polling) pollJob();
+}
+async function signIn() { try { await startRun('/api/sign-in', {}); } catch (e) { alertRun(e.message); } }
+async function signOut() { try { await startRun('/api/sign-out', {}); } catch (e) { alertRun(e.message); } }
+function alertRun(message) {
+  job = { id: 'local', title: 'That did not start', what: '', state: 'failed', error: message, lines: [], done: 0, total: 0, seconds: 0 };
+  jobLines = [{ text: message, kind: 'error' }];
+  renderRun();
+}
+
+async function pollJob() {
+  polling = true;
+  let ticks = 0;
+  try {
+    for (;;) {
+      const data = await api(`/api/job?since=${jobLines.length}`);
+      if (!data.job) break;
+      if (!job || data.job.id !== job.id) jobLines = [];
+      jobLines.push(...data.job.lines);
+      const was = job && job.state;
+      job = data.job;
+      renderRun();
+      if (job.state !== 'running') {
+        adviceAtEnd = null;
+        await refresh(true);
+        adviceAtEnd = JSON.stringify(S.advice ? [S.advice.ids, S.advice.held] : null);
+        if (was === 'running') say(runTitle());
+        break;
+      }
+      if (++ticks % 6 === 0) refresh(true);    // rows turn over as the run goes
+      await new Promise((r) => setTimeout(r, 650));
+    }
+  } catch (e) { /* the veil is up */ }
+  polling = false;
+}
+
+function dismiss() {
+  if (job) dismissed = job.id;
+  job = null;
+  adviceAtEnd = null;
+  renderRun();
+}
+
+function runTitle() {
+  if (job.state === 'running') return job.stopping ? 'Stopping after this step…' : `${job.title}…`;
+  if (job.what === 'sign-in') return job.state === 'done' ? 'Signed in to Canvas.' : 'Signing in did not finish.';
+  if (job.what === 'sign-out') return job.state === 'done' ? 'Signed out.' : 'Signing out did not finish.';
+  if (job.state === 'done') return `Done. Canvas has ${job.what}.`;
+  if (job.state === 'stopped') return 'Stopped.';
+  return 'The update did not finish.';
+}
+
+function renderRun() {
+  const box = $('run');
+  if (!job) { box.hidden = true; return; }
+  box.hidden = false;
+  const live = job.state === 'running';
+  box.className = 'block ' + (live || job.state === 'done' ? 'is-run' : job.state === 'stopped' ? 'is-changed' : 'is-failed');
+  const head = h('div', { class: 'run-head' }, live ? h('div', { class: 'spinner', 'aria-hidden': 'true' }) : null,
+    h('h2', { id: 'run-h' }, runTitle()));
+  const kids = [head];
+  if (live && job.total > 0) {
+    kids.push(h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': job.total, 'aria-valuenow': job.done, 'aria-label': 'Progress' },
+      h('i', { style: `width: ${Math.round(100 * job.done / job.total)}%` })),
+      h('div', { class: 'bar-note' }, `${job.done} of ${job.total} sent`));
+  }
+  if (live && job.sign_in) {
+    kids.push(h('div', { class: 'signin-call', role: 'alert' },
+      h('div', null, h('strong', null, job.sign_in === 'waiting' ? 'Sign in to Canvas in the window that just opened.' : 'Opening a browser window for you to sign in…'),
+        `Sign in to ${S?.course.canvas || 'Canvas'} there, the way you always do. Nothing is typed into this page; it carries on by itself once you are in.`)));
+  }
+  const shown = jobLines.filter((l) => l.kind !== 'info' || /^(uploading|deploying to|signed in)/.test(l.text)).slice(-7);
+  if (shown.length) kids.push(h('ul', { class: 'steps' }, shown.map((l) => h('li', { class: l.kind }, pretty(l.text)))));
+  if (jobLines.length) {
+    const was = box.querySelector('details.log');
+    kids.push(h('details', { class: 'log', open: (was ? was.open : false) || job.state === 'failed' },
+      h('summary', null, 'Everything the deployer said'),
+      h('pre', { class: 'loglines', tabindex: 0 }, jobLines.map((l) => h('span', { class: l.kind }, l.text + '\n')))));
+  }
+  const acts = h('div', { class: 'actions' });
+  if (live) {
+    acts.append(h('button', { class: 'btn', type: 'button', disabled: job.stopping,
+      onclick: async () => { try { await api('/api/stop', {}); job.stopping = true; renderRun(); } catch (e) { /* shown by the next poll */ } } },
+    job.sign_in ? 'Cancel' : 'Stop after this step'));
+  } else {
+    if (job.state === 'done' && S && S.course.url && job.what !== 'sign-out' && job.what !== 'sign-in') {
+      acts.append(h('a', { class: 'btn', href: `${S.course.url}/modules`, target: '_blank', rel: 'noopener noreferrer' }, 'Open the course in Canvas ↗'));
+    }
+    if (job.state !== 'done' && lastRequest) {
+      acts.append(h('button', { class: 'btn', type: 'button', onclick: async () => { try { await startRun(lastRequest.path, lastRequest.req); } catch (e) { alertRun(e.message); } } }, 'Try again'));
+    }
+    acts.append(h('button', { class: 'btn quiet', type: 'button', onclick: dismiss }, 'Dismiss'));
+  }
+  kids.push(acts);
+  box.replaceChildren(...kids);
+  const pre = box.querySelector('pre.loglines');
+  if (pre && live) pre.scrollTop = pre.scrollHeight;
+}
+
+function pretty(line) {
+  return line.replace(/^deployed: /, 'Sent: ').replace(/^uploaded: (.*?) -> file \d+$/, 'Uploaded $1')
+    .replace(/^uploading: (.*?) \(0 MB\)$/, 'Uploading $1').replace(/^uploading: /, 'Uploading ')
+    .replace(/^captions: (.*?) -> video \d+$/, 'Captions attached: $1')
+    .replace(/^\[frozen\] (.*?) opened (\S+?);? .*$/, 'Left alone, open to students since $2: $1')
+    .replace(/^\[sign-in\] /, '').replace(/^\[frozen\] /, 'Left alone: ').replace(/^deploying to: /, 'Course: ');
+}
+
+/* ---------- looking inside one unit ---------- */
+async function openDetail(id) {
+  const dlg = $('detail');
+  const u0 = unit(id);
+  const close = () => dlg.close();
+  const head = (u) => h('div', { class: 'dlg-head' },
+    h('div', null, h('h2', { id: 'detail-h' }, u.title),
+      h('p', null, [u.subtitle && u.subtitle !== u.title ? u.subtitle : null,
+        u.opens ? `opens ${day(u.opens)}` : null, u.due ? `due ${day(u.due)}` : null].filter(Boolean).join(' · ')),
+      h('p', null, h('span', { class: `pill ${u.status}` }, STATUS[u.status]), ' ',
+        u.live ? h('span', { class: 'pill live' }, 'Open to students') : null,
+        u.sent_at ? ` ${u.assumed ? 'Taken as matching Canvas' : 'Last sent'} ${sentWhen(u.sent_at)}${u.kind === 'image' ? '' : (u.published ? ', published' : ', as a draft')}.` : '')),
+    h('button', { class: 'dlg-x', type: 'button', 'aria-label': 'Close', onclick: close }, '×'));
+  dlg.replaceChildren(h('div', { class: 'dlg' }, head(u0), h('div', { class: 'dlg-body' }, h('p', { class: 'loading' }, 'Comparing…'))));
+  dlg.showModal();
+  let u;
+  try { u = await api(`/api/unit?id=${encodeURIComponent(id)}${pub() === null ? '' : `&publish=${pub() ? 1 : 0}`}`); }
+  catch (e) {
+    dlg.querySelector('.dlg-body').replaceChildren(h('p', { class: 'dlg-error' }, e.message));
+    return;
+  }
+  const body = h('div', { class: 'dlg-body' });
+  if (u.status === 'untracked') body.append(h('p', null, 'This went to Canvas before the page kept a record, so there is nothing to compare with. Here is what an update would send.'));
+  if (u.status === 'new') body.append(h('p', null, 'This has not gone to Canvas yet. Here is what would be sent.'));
+  if (u.status === 'same') body.append(h('p', null, 'Canvas has exactly this. Nothing needs sending.'));
+  if (u.notes.length) body.append(h('ul', { class: 'notes' }, u.notes.map((n) => h('li', null, n))));
+  if (u.warnings.length) body.append(h('ul', { class: 'notes' }, u.warnings.map((n) => h('li', null, n))));
+  const order = (p) => (p.state === 'same' ? 1 : 0);
+  for (const p of [...u.parts].sort((a, b) => order(a) - order(b))) body.append(part(p));
+  const foot = h('div', { class: 'dlg-foot' }, h('button', { class: 'btn', type: 'button', onclick: close }, 'Close'));
+  const needs = ['changed', 'new', 'untracked'].includes(u.status);
+  if (u.status !== 'error') {
+    foot.append(h('button', { class: 'btn' + (needs && !u.live ? ' primary' : '') + (u.live ? ' danger' : ''), type: 'button', disabled: running(),
+      onclick: () => askRun({ ids: [u.id] }) },
+    u.live ? 'Update anyway…' : needs ? `Update ${kindWord(u)}` : `Send ${kindWord(u)} again`));
+  }
+  dlg.replaceChildren(h('div', { class: 'dlg' }, head(u), body, foot));
+}
+
+const PART_STATE = { changed: ['changed', 'Changed'], added: ['new', 'New'], dropped: ['changed', 'Removed'], same: ['same', 'Same'], unsent: ['untracked', 'To send'] };
+function part(p) {
+  const [cls, word] = PART_STATE[p.state];
+  const body = h('div', { class: 'part-body' });
+  if (p.fields && p.fields.length) {
+    body.append(h('table', { class: 'fields' }, h('tbody', null, p.fields.map((f) => h('tr', null,
+      h('th', { scope: 'row' }, f.label),
+      h('td', null, h('span', { class: 'was' }, f.old), h('span', { class: 'arrow', 'aria-label': 'becomes' }, '→'), h('b', null, f.new)))))));
+  }
+  if (p.diff && p.diff.length) body.append(diff(p.diff));
+  if (p.markup_only) body.append(h('p', { style: 'margin: 6px 0 0' }, 'The wording is the same; only the formatting or a link behind the text has changed.'));
+  if (p.files) body.append(h('ul', { class: 'filelist' }, p.files.map((f) => h('li', null, h('code', null, f.file), ': ', f.change))));
+  if (p.state === 'dropped') body.append(h('p', { style: 'margin: 0' }, 'No longer part of this week.'));
+  let show = null;
+  if (p.html !== undefined) {
+    show = h('button', { class: 'btn small quiet', type: 'button', 'aria-expanded': 'false' }, 'Show the page', h('span', { class: 'vh' }, `: ${p.label}`));
+    let frame = null;
+    show.addEventListener('click', () => {
+      if (frame) { frame.remove(); frame = null; show.firstChild.textContent = 'Show the page'; show.setAttribute('aria-expanded', 'false'); return; }
+      frame = h('iframe', { class: 'preview', sandbox: 'allow-popups allow-popups-to-escape-sandbox', title: `${p.label}, as Canvas will show it`, referrerpolicy: 'no-referrer' });
+      frame.srcdoc = '<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font:16px/1.5 "Lato","Helvetica Neue",Helvetica,Arial,sans-serif;color:#2d3b45;margin:18px;max-width:900px}img,iframe{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #c7cdd1;padding:4px 8px}a{color:#0374b5}</style>' + p.html;
+      body.append(frame);
+      show.firstChild.textContent = 'Hide the page';
+      show.setAttribute('aria-expanded', 'true');
+    });
+  }
+  return h('section', { class: `part is-${p.state}` },
+    h('div', { class: 'part-head' }, h('h3', null, p.label), h('span', { class: `pill ${cls}` }, word),
+      h('span', { class: 'from' }, p.source ? ['from ', h('code', null, p.source)] : null), show),
+    body);
+}
+
+function diff(rows) {
+  return h('div', { class: 'diff' }, rows.map((r) => {
+    if (r.op === 'gap') return h('div', { class: 'dl gap' }, h('span', { class: 'sign' }, '⋯'), h('span', { class: 'vh' }, 'unchanged lines'));
+    if (r.op === 'same') return h('div', { class: 'dl same' }, h('span', { class: 'sign' }, ''), h('span', null, r.text));
+    if (r.op === 'add') return h('div', { class: 'dl add' }, h('span', { class: 'sign', 'aria-label': 'added' }, '+'), h('span', null, r.text));
+    if (r.op === 'del') return h('div', { class: 'dl del' }, h('span', { class: 'sign', 'aria-label': 'removed' }, '−'), h('span', null, r.text));
+    return h('div', { class: 'dl edit' }, h('span', { class: 'sign', 'aria-label': 'edited' }, '~'),
+      h('span', null, r.runs.map((x) => (x.t === 'same' ? x.text : h(x.t, null, x.text)))));
+  }));
+}
+
+/* ---------- odds and ends ---------- */
+$('theme').addEventListener('click', () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('update-canvas-theme', next); } catch (e) {}
+});
+$('quit').addEventListener('click', async () => {
+  try {
+    await api('/api/quit', {});
+    veil('Update Canvas is closed', 'You can close this tab. Start it again whenever the course files change.');
+  } catch (e) { if (!gone) alertRun(e.message); }
+});
+for (const id of ['detail', 'confirm']) {
+  $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).close(); });   // a click on the backdrop
+}
+// Coming back from the editor: look at the files again.
+const lookAgain = () => {
+  if (gone || !S || running() || document.hidden) return;
+  if (document.querySelector('dialog[open]') || Date.now() - lastScan < 2000) return;
+  refresh(true);
+};
+window.addEventListener('focus', lookAgain);
+document.addEventListener('visibilitychange', lookAgain);
+
+refresh();
+</script>
+</body>
+</html>

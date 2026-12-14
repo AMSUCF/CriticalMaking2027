@@ -2,7 +2,9 @@
 
 Run from canvas/. See README.md. There is no access token: a live run signs
 in through a Chrome or Edge window (browser_login.py) and works on that
-signed-in session (canvas_session.py, canvas_client.py).
+signed-in session (canvas_session.py, canvas_client.py). What each run sent
+is written down (changes.py), which is how gui.py, the page that runs this
+for you, knows which weeks have changed since.
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ import os
 import posixpath
 import re
 import sys
+import threading
 from datetime import date, datetime, time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,6 +29,9 @@ from converter import (TZ, apply_canvas_style, due_at_utc, extract_readings, loa
                        lock_at_utc, render_html, split_section, unlock_at_utc)
 
 STATE_FILE = Path(".state.json")
+# set (by the page's Stop button) to end a live run at its next safe point:
+# between modules, or before the next upload
+STOP = threading.Event()
 WELCOME_TITLE = "Welcome! (Read this first!)"
 PAGE_TITLE_PREFIX = "Overview: "
 
@@ -160,7 +166,17 @@ def _load_state() -> dict:
 
 
 def _save_state(state: dict) -> None:
-    STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    """Whole or not at all: a run saves as it goes, and the page may be
+    reading the file at the same moment."""
+    tmp = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
+
+
+def _stop_check() -> None:
+    if STOP.is_set():
+        raise SystemExit("Stopped, as asked. What had already gone to Canvas stays "
+                         "there and is on record; the rest was not sent.")
 
 
 def _course_root(cfg: dict) -> Path:
@@ -176,7 +192,7 @@ def _course_root(cfg: dict) -> Path:
 ENV_KEYS = ("CANVAS_URL", "CANVAS_COURSE_ID")
 
 
-def _load_env() -> tuple[str, str]:
+def _load_env(quiet: bool = False) -> tuple[str, str]:
     """(Canvas address, course id) from canvas/.env. Neither is a secret:
     signing in happens in the browser."""
     env = Path.cwd() / ".env"
@@ -189,7 +205,7 @@ def _load_env() -> tuple[str, str]:
         where = env if env.exists() else f"{env} (there is no such file)"
         raise SystemExit(f"{', '.join(lacking)} not set: put "
                          f"{'it' if len(lacking) == 1 else 'them'} in {where}")
-    if os.environ.get("CANVAS_API_TOKEN"):
+    if os.environ.get("CANVAS_API_TOKEN") and not quiet:
         print("[note] CANVAS_API_TOKEN is no longer used: delete that line from .env")
     parts = urlsplit(url.strip())
     local = parts.hostname in ("127.0.0.1", "localhost")       # the tests' fake Canvas
@@ -202,14 +218,16 @@ def _load_env() -> tuple[str, str]:
 
 def _connect(cfg: dict, args, doing: str = "deploying to"):
     """Sign in to Canvas (or pick up the saved session) and open the course.
-    Returns (client, course id, Canvas address, save_session)."""
+    Returns (client, course id, Canvas address, save_session, Canvas's
+    record of the course)."""
     base, course_id = _load_env()
     import requests
     import canvas_session
     from canvas_client import CanvasClient
     remember = not args.no_save_session
     try:
-        cookies, user = canvas_session.connect(base, fresh=args.sign_in, remember=remember)
+        cookies, user = canvas_session.connect(base, fresh=args.sign_in, remember=remember,
+                                               cancel=STOP.is_set)
     except canvas_session.SignInError as e:
         raise SystemExit(f"could not sign in to Canvas: {e}")
     except requests.RequestException as e:
@@ -217,7 +235,8 @@ def _connect(cfg: dict, args, doing: str = "deploying to"):
 
     def reauth():
         print("[sign-in] Canvas has ended the session; sign in again to carry on")
-        return canvas_session.connect(base, fresh=True, remember=remember)[0]
+        return canvas_session.connect(base, fresh=True, remember=remember,
+                                      cancel=STOP.is_set)[0]
 
     client = CanvasClient(base, course_id, cookies, reauth=reauth)
 
@@ -243,7 +262,7 @@ def _connect(cfg: dict, args, doing: str = "deploying to"):
     if want and str(want) not in (info.get("course_code") or ""):
         raise SystemExit(f"course_code {info.get('course_code')!r} does not contain "
                          f"{str(want)!r}; wrong CANVAS_COURSE_ID?")
-    return client, course_id, base, save_session
+    return client, course_id, base, save_session, info
 
 
 def _resolve_stem(name: str, cfg: dict) -> str:
@@ -264,8 +283,16 @@ def _sha(obj) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--all", action="store_true")
-    ap.add_argument("--week")
+    ap.add_argument("--all", action="store_true",
+                    help="every week, the break modules, the Syllabus page and the "
+                         "course image")
+    ap.add_argument("--week", action="append", metavar="NAME",
+                    help="one week (exercises/one_selfie, or just one_selfie); may be "
+                         "given more than once")
+    ap.add_argument("--syllabus", action="store_true", help="the Syllabus page")
+    ap.add_argument("--breaks", action="store_true", help="the break modules")
+    ap.add_argument("--course-image", action="store_true",
+                    help="the dashboard card image")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--simple-syllabus", action="store_true")
@@ -299,15 +326,21 @@ def main(argv=None) -> int:
 
     if args.all:
         stems = cfg["weeks"] + cfg["extra"]
-    elif args.week:
-        stems = [_resolve_stem(args.week, cfg)]
+        args.syllabus = args.breaks = args.course_image = True
+    elif args.week or args.syllabus or args.breaks or args.course_image:
+        stems = list(dict.fromkeys(_resolve_stem(w, cfg) for w in args.week or []))
     elif args.sign_in:
         # sign in and name the course, to check the connection before a deploy
-        _, _, _, save_session = _connect(cfg, args, doing="signed in; the course is")
+        import changes
+        _, course_id, base, save_session, info = _connect(
+            cfg, args, doing="signed in; the course is")
         save_session()
+        changes.Tracker(changes.course_key(base, course_id), cfg, root, {}, False, info).save()
         return 0
     else:
-        ap.error("pass --all or --week NAME (or --sign-in / --sign-out)")
+        ap.error("pass --all or --week NAME (or --syllabus, --breaks, --course-image, "
+                 "--sign-in, --sign-out)")
+    course_wide = args.syllabus or args.breaks or args.course_image
 
     syl_path = root / cfg["syllabus_file"]
     syllabus_md = frontmatter.load(str(syl_path)).content
@@ -337,11 +370,11 @@ def main(argv=None) -> int:
                 print(f"[frozen] {s} opened {starts[s]} and is live; not redeployed "
                       f"(pass --force to override)")
         present = [s for s in present if not is_live(starts[s], now)]
-        if not present and not args.all:
+        if not present and not course_wide:
             return 1
 
     breaks = []
-    if args.all:
+    if args.breaks:
         for b in cfg.get("breaks") or []:
             if is_live(b["week_start"], now) and not args.force:
                 print(f"[frozen] {b['module']} opened {b['week_start']}; not redeployed")
@@ -392,39 +425,49 @@ def main(argv=None) -> int:
         for b in breaks:
             print(f"[dry-run] break module '{b['module']}' | opens "
                   f"{unlock_at_utc(b['week_start'])} | text: {b['text']}")
-        if args.all:
+        if args.syllabus:
             (prev / "syllabus.html").write_text(
                 apply_canvas_style(render_html(syllabus_md, cfg["site_base"])),
                 encoding="utf-8")
             print("[dry-run] Syllabus page")
-            if cfg.get("course_image") and media.course_image(cfg["course_image"]):
-                print(f"[dry-run] course image: {cfg['course_image']}")
+        if args.course_image and cfg.get("course_image") \
+                and media.course_image(cfg["course_image"]):
+            print(f"[dry-run] course image: {cfg['course_image']}")
         return 0
 
     import requests
     import canvas_session
-    client, course_id, base, save_session = _connect(cfg, args)
+    import changes
+    client, course_id, base, save_session, info = _connect(cfg, args)
 
     course_path = f"/courses/{course_id}"
     api_base = f"{base}/api/v1"
     state = _load_state()
+    tracker = changes.Tracker(changes.course_key(base, course_id), cfg, root, state,
+                              args.publish, info)
     try:
-        media = assets.Media(cfg, Path("."), client, state)
+        media = assets.Media(cfg, Path("."), client, state, before_upload=_stop_check,
+                             after_upload=lambda: _save_state(state))
         try:
             media.sync(present, keys)
         except requests.RequestException as e:
             raise SystemExit(f"media upload failed: {e}")
         plans = [plan_week(s, root, cfg, syllabus_md, media, course_path, api_base)
                  for s in present]
+        tracker.prepare(present + [changes.break_id(b["module"]) for b in breaks]
+                        + [changes.SYLLABUS, changes.IMAGE])
         _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
-                syllabus_md, now)
-        if args.all and cfg.get("course_image"):
+                syllabus_md, now, tracker)
+        if args.course_image and cfg.get("course_image"):
+            _stop_check()
             try:
                 fid = media.course_image(cfg["course_image"])
                 if fid is not None and state.get("course_image_id") != fid:
                     client.set_course_image(fid)
                     state["course_image_id"] = fid
                     print("deployed: course image")
+                if fid is not None:
+                    tracker.sent(changes.IMAGE)
             except requests.RequestException as e:
                 raise SystemExit(f"deploy failed at 'course image': {e}")
     except canvas_session.SignInError as e:
@@ -433,13 +476,18 @@ def main(argv=None) -> int:
                          f"write is an upsert")
     finally:
         _save_state(state)
+        tracker.save()
         save_session()
     return 0
 
 
 def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
-            syllabus_md, now) -> None:
+            syllabus_md, now, tracker) -> None:
+    """Send each module in course order. After each one, what it sent goes
+    on the record and the Canvas ids are saved, so a run that is stopped (or
+    whose window is closed) loses nothing it had done."""
     import requests
+    import changes
     groups = {}
 
     def group_id(key):
@@ -456,18 +504,23 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
     for name in module_order(cfg):
         try:
             if name in break_by_name:
+                _stop_check()
                 b = break_by_name[name]
                 known = state.setdefault("breaks", {}).get(name)
                 mid = client.upsert_module(name, unlock_at=unlock_at_utc(b["week_start"]),
                                            published=args.publish or None,
                                            known_id=known, position=positions[name])
                 state["breaks"][name] = mid
-                client.add_to_module(mid, "SubHeader", b["text"], position=1)
+                client.set_module_text(mid, b["text"])
                 print(f"deployed: {name}")
+                tracker.sent(changes.break_id(name))
+                _save_state(state)
                 continue
             p = by_stem.get(name)
             if p is None:
                 continue
+            _stop_check()
+            notes, kept = [], []
             st = state.setdefault(p["stem"], {})
             module_id = client.upsert_module(p["module"], unlock_at=p["unlock_at"],
                                              published=args.publish or None,
@@ -483,7 +536,11 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
                 client.add_to_module(module_id, "Page", state["welcome_url"], pos)
                 pos += 1
             if p["readings_html"]:
-                _deploy_readings(client, p, st, page)
+                if not _deploy_readings(client, p, st, page):
+                    notes.append(
+                        f"'{p['readings_title']}' was left as it is in Canvas: it holds a "
+                        "video this tool could not safely keep in place. Edit that page "
+                        "in Canvas by hand.")
                 client.add_to_module(module_id, "Page", st["readings_url"], pos)
                 pos += 1
             st["page_url"] = page(p["title"], p["page_html"], st.get("page_url"))
@@ -516,6 +573,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
                 if av_is_live(av, now) and not args.force:
                     print(f"[frozen] {av['name']} opened {av['open']} and is live; "
                           f"not updated")
+                    kept.append("activity_verification")
                     if state.get("activity_verification_id"):
                         client.add_to_module(module_id, "Assignment",
                                              state["activity_verification_id"], pos)
@@ -530,10 +588,13 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
                                          state["activity_verification_id"], pos)
                 pos += 1
             print(f"deployed: {p['module']}")
+            tracker.sent(p["stem"], notes, kept)
+            _save_state(state)
         except requests.RequestException as e:
             raise SystemExit(f"deploy failed at '{name}': {e}")
 
-    if args.all:
+    if args.syllabus:
+        _stop_check()
         try:
             state["syllabus_url"] = page(
                 "Syllabus", apply_canvas_style(render_html(syllabus_md, cfg["site_base"])),
@@ -541,6 +602,7 @@ def _deploy(client, cfg, args, state, plans, breaks, positions, welcome_md,
         except requests.RequestException as e:
             raise SystemExit(f"deploy failed at 'Syllabus': {e}")
         print("deployed: Syllabus page")
+        tracker.sent(changes.SYLLABUS)
 
 
 def _deploy_readings(client, p, st, page) -> bool:
@@ -609,4 +671,7 @@ def _attach_rubric(client, cfg, state, st, p) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # run as the module `deploy`, the one changes.py imports: one copy of
+    # everything, not two
+    import deploy
+    sys.exit(deploy.main())

@@ -63,12 +63,26 @@ def save(base_url: str, cookies, user: dict | None = None,
     os.replace(tmp, path)
 
 
+def saved_user(base_url: str, path: Path | None = None) -> str | None:
+    """The name on the saved session for this Canvas site, or None if there
+    is no saved session. Nothing is asked of Canvas: it may have ended."""
+    if not load(base_url, path):
+        return None
+    try:
+        user = json.loads(Path(path or SESSION_FILE).read_text(encoding="utf-8")).get("user")
+    except (OSError, ValueError):
+        return None
+    name = (user or {}).get("name") if isinstance(user, dict) else None
+    return name if isinstance(name, str) and name else "your Canvas account"
+
+
 def connect(base_url: str, fresh: bool = False, remember: bool = True,
-            path: Path | None = None, say=print):
+            path: Path | None = None, say=print, cancel=None):
     """(cookies, user) of a session Canvas accepts.
 
     fresh: sign in through the browser even if a saved session is still good.
     remember: read and write the saved session; False keeps it in memory.
+    cancel: asked while the sign-in window is open; true calls the sign-in off.
     """
     base = base_url.rstrip("/")
     host = urlsplit(base).hostname
@@ -81,7 +95,8 @@ def connect(base_url: str, fresh: bool = False, remember: bool = True,
                     f"({user.get('name') or user['id']})")
                 return saved, user
             say("[sign-in] the saved Canvas session has ended")
-    cookies, user = browser_login.sign_in(base, say=lambda m: say(f"[sign-in] {m}"))
+    kw = {"cancel": cancel} if cancel else {}
+    cookies, user = browser_login.sign_in(base, say=lambda m: say(f"[sign-in] {m}"), **kw)
     if remember:
         save(base, cookies, user, path)
     return cookies, user

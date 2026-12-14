@@ -406,6 +406,26 @@ class CanvasClient:
             item["position"] = position
         self._post(f"{self.course}/modules/{module_id}/items", {"module_item": item})
 
+    def set_module_text(self, module_id: int, text: str) -> None:
+        """Make `text` the module's opening line of text. A line already
+        there is reworded rather than joined by a second one, so editing a
+        break module's message does not leave the old wording beside the new."""
+        url = f"{self.course}/modules/{module_id}/items"
+        lines = sorted((i for i in self._get_all(url) if i["type"] == "SubHeader"),
+                       key=lambda i: i.get("position") or 0)
+        if not lines:
+            self._post(url, {"module_item": {"type": "SubHeader", "title": text,
+                                             "position": 1}})
+            return
+        line = next((i for i in lines if i.get("title") == text), lines[0])
+        change = {}
+        if line.get("title") != text:
+            change["title"] = text
+        if line.get("position") != 1:
+            change["position"] = 1
+        if change:
+            self._put(f"{url}/{line['id']}", {"module_item": change})
+
     def course_info(self) -> dict:
         return self._call("GET", self.course)
 

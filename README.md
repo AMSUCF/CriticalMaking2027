@@ -16,7 +16,7 @@ Course site for ENG 6819 at UCF, taught by Dr. Anastasia Salter. The same Markdo
 | `exercises/*.md` | One page per week. Each has a `canvas:` front-matter block (dates, points, discussion title, interview key). The text after `### Discussion` (or `### Submission` in the reflection) becomes the graded discussion or assignment prompt. |
 | `exercises/materials/` | Demo files linked from the exercises (Twine, Tracery, RiTa, remixes). |
 | `img/` | Images used by the exercise pages. |
-| `canvas/` | The deployer, its browser sign-in, `course.yml`, tests and the deployer README (`canvas/README.md`). |
+| `canvas/` | The deployer, its browser sign-in, the Update Canvas page (`gui.py`, `update-canvas.bat`), `course.yml`, tests and the deployer README (`canvas/README.md`). |
 | `canvas/tools/` | One-off media tools: IMSCC extraction, transcription, OCR redaction, cutting, caption building. |
 | `canvas/media/` | **Gitignored.** Interview originals, edited videos and captions, reading PDFs, cut lists. This folder is the only copy of the media. Back it up, and never commit it. |
 
@@ -31,7 +31,9 @@ Course site for ENG 6819 at UCF, taught by Dr. Anastasia Salter. The same Markdo
 
 ## Deploying to Canvas
 
-See `canvas/README.md`. In short, from the `canvas/` folder:
+See `canvas/README.md`. The easy way is the **Update Canvas page**: double-click `canvas\update-canvas.bat` (or run `..\.venv\Scripts\python gui.py` from `canvas/`). It opens a page in your browser that shows, week by week, which files have changed since Canvas was last updated, suggests whether to update one week, a few, or the entire course, and does it with a button.
+
+The same deployer runs from the command line, from the `canvas/` folder:
 
 ```
 ..\.venv\Scripts\python deploy.py --all --dry-run     # previews in canvas/preview/
@@ -58,4 +60,4 @@ The interviews were recorded in Spring 2026 and edited for reuse in 2027. Every 
 - Update the dates in every exercise's `canvas:` front matter, the prose dates in `index.md` (schedule headers, Contents anchors, grading table), the dates in `welcome.md`, and the `activity_verification` and `breaks` dates in `canvas/course.yml`.
 - Grep for the old year.
 - Re-check the interviews for new year-specific remarks if any were re-recorded.
-- Set the new course ID in `canvas/.env`, delete `canvas/.state.json`, then dry-run.
+- Set the new course ID in `canvas/.env`, delete `canvas/.state.json`, then dry-run. (`canvas/.deployed.json`, the Update Canvas page's record, is tied to the course ID and starts afresh by itself.)

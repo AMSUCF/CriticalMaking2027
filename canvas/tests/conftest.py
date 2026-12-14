@@ -1,4 +1,8 @@
+import glob
+import os
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -33,6 +37,15 @@ def session_file(tmp_path, monkeypatch):
     path.parent.mkdir()
     monkeypatch.setattr(canvas_session, "SESSION_FILE", path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_stop_left_set():
+    """A run a test stopped must not stop the next test's."""
+    import deploy
+    deploy.STOP.clear()
+    yield
+    deploy.STOP.clear()
 
 
 @pytest.fixture
@@ -76,3 +89,48 @@ def live(course, mock_canvas, monkeypatch):
     monkeypatch.delenv("CANVAS_API_URL", raising=False)
     monkeypatch.delenv("CANVAS_API_TOKEN", raising=False)
     return mock_canvas
+
+
+@pytest.fixture
+def signer(live, monkeypatch):
+    """Stands in for the browser window: each call is one sign-in."""
+    import browser_login
+    calls = []
+
+    def sign_in(base, say=print, **kw):
+        calls.append(base)
+        return live.browser_cookies(), {"id": 1, "name": "Test Professor"}
+
+    monkeypatch.setattr(browser_login, "sign_in", sign_in)
+    return calls
+
+
+def _profiles():
+    return set(glob.glob(os.path.join(tempfile.gettempdir(), "canvas-signin-*")))
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    """The Chrome, Edge or Chromium on this computer, headless: for the tests
+    marked real_browser. Skips when there is none."""
+    import browser_login
+    if browser_login.find_browser() is None:
+        pytest.skip("no Chrome, Edge or Chromium found (set CANVAS_BROWSER to try one)")
+    monkeypatch.setenv("CANVAS_BROWSER_HEADLESS", "1")
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and not os.environ.get("CANVAS_BROWSER_ARGS"):
+        monkeypatch.setenv("CANVAS_BROWSER_ARGS", "--no-sandbox")   # Chrome won't run as root otherwise
+    monkeypatch.setattr(browser_login, "POLL", 0.3)
+    launched = []
+    real = subprocess.Popen
+
+    def popen(*a, **k):
+        launched.append(real(*a, **k))
+        return launched[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    before = _profiles()
+    yield launched
+    for proc in launched:
+        if proc.poll() is None:
+            proc.kill()
+    assert _profiles() <= before, "a temporary browser profile was left behind"

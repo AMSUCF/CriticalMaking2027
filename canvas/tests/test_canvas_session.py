@@ -17,7 +17,7 @@ def signer(monkeypatch, mock_canvas):
     """Stands in for the browser window: each call is one sign-in."""
     calls = []
 
-    def sign_in(base, say=print):
+    def sign_in(base, say=print, **kw):
         say("A Test Browser window opened.")
         calls.append(base)
         return mock_canvas.browser_cookies(), {"id": 1, "name": "Test Professor"}

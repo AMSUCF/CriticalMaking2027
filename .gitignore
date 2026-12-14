@@ -5,6 +5,13 @@
 canvas/.env
 canvas/preview/
 canvas/.state.json
+canvas/.state.json.tmp
+# the record of what each deploy sent (what the Update Canvas page compares against)
+canvas/.deployed.json
+canvas/.deployed.json.tmp
+# the running Update Canvas page's address and launch key
+canvas/.gui.json
+canvas/.gui.json.tmp
 # a signed-in Canvas session: as secret as a password
 canvas/.session.json
 canvas/.session.json.tmp

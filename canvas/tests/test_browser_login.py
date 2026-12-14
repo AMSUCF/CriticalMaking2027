@@ -104,28 +104,7 @@ def test_profiles_left_by_a_killed_run_are_swept(tmp_path, monkeypatch):
 # --- with the browser on this computer --------------------------------------------------
 
 
-@pytest.fixture
-def browser(monkeypatch):
-    if browser_login.find_browser() is None:
-        pytest.skip("no Chrome, Edge or Chromium found (set CANVAS_BROWSER to try one)")
-    monkeypatch.setenv("CANVAS_BROWSER_HEADLESS", "1")
-    if hasattr(os, "geteuid") and os.geteuid() == 0 and not os.environ.get("CANVAS_BROWSER_ARGS"):
-        monkeypatch.setenv("CANVAS_BROWSER_ARGS", "--no-sandbox")   # Chrome won't run as root otherwise
-    monkeypatch.setattr(browser_login, "POLL", 0.3)
-    launched = []
-    real = subprocess.Popen
-
-    def popen(*a, **k):
-        launched.append(real(*a, **k))
-        return launched[-1]
-
-    monkeypatch.setattr(subprocess, "Popen", popen)
-    before = _profiles()
-    yield launched
-    for proc in launched:
-        if proc.poll() is None:
-            proc.kill()
-    assert _profiles() <= before, "a temporary browser profile was left behind"
+# (the `browser` fixture is in conftest.py: test_gui.py opens a window too)
 
 
 @pytest.mark.real_browser

@@ -170,6 +170,32 @@ def test_add_to_module_subheader_matched_by_text():
 
 
 @responses.activate
+def test_set_module_text_adds_the_line_then_rewords_it_in_place():
+    responses.get(f"{COURSE}/modules/7/items", json=[])
+    rsp = responses.post(f"{COURSE}/modules/7/items", json={"id": 3})
+    c42().set_module_text(7, "Enjoy the break!")
+    assert sent(rsp.calls[0])["module_item"] == {"type": "SubHeader",
+                                                 "title": "Enjoy the break!", "position": 1}
+    # the same words again: nothing to do
+    line = {"id": 4, "type": "SubHeader", "title": "Enjoy the break!", "position": 1}
+    responses.get(f"{COURSE}/modules/8/items", json=[line])
+    c42().set_module_text(8, "Enjoy the break!")
+    assert len(responses.calls) == 3
+    # new words: the line that is there is reworded, not joined by a second
+    put = responses.put(f"{COURSE}/modules/8/items/4", json={"id": 4})
+    c42().set_module_text(8, "Rest well!")
+    assert sent(put.calls[0])["module_item"] == {"title": "Rest well!"}
+    assert len(rsp.calls) == 1
+    # a line someone moved down is put back on top; other items are left alone
+    responses.get(f"{COURSE}/modules/9/items", json=[
+        {"id": 5, "type": "Page", "page_url": "notes", "position": 1},
+        {"id": 6, "type": "SubHeader", "title": "Rest well!", "position": 2}])
+    put = responses.put(f"{COURSE}/modules/9/items/6", json={"id": 6})
+    c42().set_module_text(9, "Rest well!")
+    assert sent(put.calls[0])["module_item"] == {"position": 1}
+
+
+@responses.activate
 def test_course_info():
     responses.get(COURSE, json={"name": "N", "course_code": "ENG6819"})
     assert c42().course_info()["course_code"] == "ENG6819"
