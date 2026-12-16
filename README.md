@@ -17,7 +17,6 @@ Course site for ENG 6819 at UCF, taught by Dr. Anastasia Salter. The same Markdo
 | `exercises/materials/` | Demo files linked from the exercises (Twine, Tracery, RiTa, remixes). |
 | `img/` | Images used by the exercise pages. |
 | `canvas/` | The deployer, its browser sign-in, the Update Canvas page (`gui.py`, `update-canvas.bat`), `course.yml`, tests and the deployer README (`canvas/README.md`). |
-| `course-courier/` | **A separate tool, kept here until it moves to its own repository.** The same idea as `canvas/`, made general: any Canvas course as a folder of Markdown files, with a page that sends what changed and imports a Canvas export. It uses nothing outside its own folder, and this course does not use it. Start with `course-courier/README.md`. |
 | `canvas/tools/` | One-off media tools: IMSCC extraction, transcription, OCR redaction, cutting, caption building. |
 | `canvas/media/` | **Gitignored.** Interview originals, edited videos and captions, reading PDFs, cut lists. This folder is the only copy of the media. Back it up, and never commit it. |
 
@@ -41,6 +40,8 @@ The same deployer runs from the command line, from the `canvas/` folder:
 ..\.venv\Scripts\python deploy.py --all               # opens a sign-in window, then creates everything unpublished
 ..\.venv\Scripts\python deploy.py --all --publish     # once reviewed; ALWAYS keep --publish from then on
 ```
+
+This deployer is built for this course alone. The same idea made general (any Canvas course as a folder of Markdown files) is a separate tool, Course Courier, in its own repository: <https://github.com/AMSUCF/CanvasManager>. This course does not use it.
 
 `canvas/.env` holds `CANVAS_URL` and `CANVAS_COURSE_ID` for the Spring 2027 shell. There is no access token: a live run opens Chrome or Edge for you to sign in to Webcourses, then works on that session. The sign-in is held only while the program is running (the Update Canvas page for as long as it is open, or one `deploy.py` command) and is written nowhere. Adding `CANVAS_STAY_SIGNED_IN=yes` to `canvas/.env` keeps it between runs in the gitignored `canvas/.session.json` until `deploy.py --sign-out`; treat that file like a password.
 

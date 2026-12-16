@@ -1,9 +1,0 @@
-title: "Final Project: The Big Basket"
-opens: 2027-04-12
-items:
-  - page: the-big-basket.md
-  - assignment: final-basket.md
-
-  # published: false on an item's own file keeps it hidden from students even
-  # when you send the course as Published. Handy for notes to yourself.
-  - page: instructor-notes.md

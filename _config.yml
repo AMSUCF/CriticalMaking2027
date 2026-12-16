@@ -8,7 +8,6 @@ defaults:
       layout: default
 exclude:
   - canvas/
-  - course-courier/
   - docs/
   - README.md
   - CLAUDE.md

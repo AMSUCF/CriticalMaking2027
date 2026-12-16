@@ -1,8 +1,0 @@
-# What Course Courier needs to run. The launchers (start.bat, start.command,
-# start.sh) install these for you the first time.
-requests>=2.32            # talking to Canvas
-PyYAML>=6.0               # reading course.yml and module.yml
-python-frontmatter>=1.1   # the settings at the top of each Markdown file
-markdown-it-py>=3.0       # turning Markdown into the HTML Canvas wants
-websocket-client>=1.6     # watching the sign-in window
-tzdata>=2024.1            # time zones, on Windows
