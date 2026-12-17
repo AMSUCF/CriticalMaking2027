@@ -41,7 +41,7 @@ The same deployer runs from the command line, from the `canvas/` folder:
 ..\.venv\Scripts\python deploy.py --all --publish     # once reviewed; ALWAYS keep --publish from then on
 ```
 
-This deployer is built for this course alone. The same idea made general (any Canvas course as a folder of Markdown files) is a separate tool, Course Courier, in its own repository: <https://github.com/AMSUCF/CanvasManager>. This course does not use it.
+This deployer is built for this course alone. The same idea made general (any Canvas course as a folder of Markdown files) is a separate tool, Course Courier, in its own repository: <https://github.com/AMSUCF/CanvasCourier>. This course does not use it.
 
 `canvas/.env` holds `CANVAS_URL` and `CANVAS_COURSE_ID` for the Spring 2027 shell. There is no access token: a live run opens Chrome or Edge for you to sign in to Webcourses, then works on that session. The sign-in is held only while the program is running (the Update Canvas page for as long as it is open, or one `deploy.py` command) and is written nowhere. Adding `CANVAS_STAY_SIGNED_IN=yes` to `canvas/.env` keeps it between runs in the gitignored `canvas/.session.json` until `deploy.py --sign-out`; treat that file like a password.
 
