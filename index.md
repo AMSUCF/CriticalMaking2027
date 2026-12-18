@@ -217,6 +217,7 @@ This course uses a fully asynchronous online format, and relies upon students to
 - Sabine Harrer, "Radical Jamming." (PDF in Webcourses)
 - cecile richard, [*Endless Scroll*](https://haraiva.itch.io/endless-scroll)
 - Niebla Games, [*Hawk & Puma*](https://nieblagames.itch.io/hawk-and-puma)
+- Richard Carter, [*The Library of Babel*](https://racarter.itch.io/the-library-of-babel)
 - Explore: [The Bitsy Essay Jam](https://itch.io/jam/the-bitsy-essay-jam/entries)
 - Explore: [*Game Poems*](https://www.gamepoems.com/)
 - Johnson and Salter, "Chapter Six: Game"
